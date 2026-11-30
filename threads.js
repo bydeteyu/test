@@ -391,9 +391,14 @@ function mount(app, { dataDir }) {
       post = { ...base, source: "public", url: u.origin + u.pathname, text: "", postedAt: null };
     }
     db.posts.push(post);
-    await refreshPost(db, post);
+    // 첫 조회수는 최대 4초만 기다린다. 그 안에 끝나면 바로 기록하고, 더 걸리면(브라우저 큐가 밀리는 등) 백그라운드로 넘겨 등록을 즉시 끝낸다.
+    const reading = refreshPost(db, post).catch((e) => { post.lastError = e.message; return false; });
+    const done = await Promise.race([reading.then(() => true), new Promise((r) => setTimeout(() => r(false), 4000))]);
     save(db);
-    res.status(201).json({ id: post.id, source: post.source || "api", lastError: post.lastError });
+    res.status(201).json({ id: post.id, source: post.source || "api", lastError: done ? post.lastError : null, pending: !done });
+    if (!done) { // 아직 조회가 안 끝났으면 끝난 뒤 결과를 반영해 다시 저장한다
+      reading.then(() => { const cur = load(); const t = cur.posts.find((p) => p.id === post.id); if (t) { t.history = post.history; t.text = post.text; t.lastError = post.lastError; t.postedAt = post.postedAt; save(cur); } }).catch(() => {});
+    }
   });
 
   // 숫자 직접 입력(공개 링크로 등록한 글): 자동으로 못 읽을 때 오늘 조회수를 손으로 기록한다.

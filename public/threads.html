@@ -300,7 +300,7 @@ $("#tokenForm").addEventListener("submit", async (e) => {
 $("#addForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("#addErr").hidden = true;
-  try { const r = await api("/api/threads/posts", "POST", { projectId: $("#project").value, url: new FormData(e.target).get("url").trim() }); e.target.reset(); flash("게시글을 등록했습니다." + (r.lastError ? " 조회수는 " + r.lastError : " 첫 조회수를 기록했습니다."), r.lastError ? "warn" : "ok"); await refresh(); }
+  try { await api("/api/threads/posts", "POST", { projectId: $("#project").value, url: new FormData(e.target).get("url").trim() }); e.target.reset(); flash("게시글을 등록했습니다. 첫 조회수는 잠시 후 기록됩니다."); await refresh(); setTimeout(() => refresh().catch(() => {}), 6000); }
   catch (er) { $("#addErr").textContent = er.message; $("#addErr").hidden = false; }
 });
 $("#runBtn").addEventListener("click", async () => {

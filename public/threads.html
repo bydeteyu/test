@@ -49,6 +49,7 @@ tr.detail>td{background:var(--surface-2);padding:14px;text-align:left}
 .legend{display:flex;gap:14px;font-size:.76rem;color:var(--ink-soft);margin-top:4px}.legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
 #tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:var(--surface);font-size:.76rem;padding:6px 9px;border-radius:7px;white-space:pre;display:none}
 .viewer .admin-only{display:none!important}
+body:not(.master) .master-only{display:none!important}
 [hidden]{display:none!important}
 @media (max-width:720px){table{min-width:560px}}
 </style>
@@ -117,7 +118,7 @@ tr.detail>td{background:var(--surface-2);padding:14px;text-align:left}
   <section class="card">
     <div class="row" style="justify-content:space-between;align-items:center">
       <h2>조회수 현황</h2>
-      <div class="row" style="gap:8px"><button class="primary admin-only" id="runBtn" type="button" disabled>전체조회</button><button class="admin-only" id="extScopeBtn" type="button" disabled title="체크한 글만 확장 프로그램(T) 조회 대상으로 지정(연결 계정 글도 가능)">선택만 확장대상</button><button class="admin-only" id="extAllBtn" type="button" title="확장 조회 대상을 기본값(공개 링크 글 전체)으로 되돌림">확장대상 전체</button><button class="admin-only" id="xlsxBtn" type="button" title="현재 프로젝트 게시글을 글 주소(URL) 포함 CSV로 내려받기">엑셀 다운로드</button><button class="danger admin-only" id="delSelBtn" type="button" disabled>선택 삭제</button><span class="admin-only" id="extStatus"></span></div>
+      <div class="row" style="gap:8px"><button class="primary admin-only" id="runBtn" type="button" disabled>전체조회</button><button class="admin-only master-only" id="extScopeBtn" type="button" disabled title="체크한 글만 확장 프로그램(T) 조회 대상으로 지정(연결 계정 글도 가능)">선택만 확장대상</button><button class="admin-only master-only" id="extAllBtn" type="button" title="모든 프로젝트의 확장 지정을 전부 해제(기본값: 공개 링크 글 전체)">확장대상 전체</button><button class="admin-only" id="xlsxBtn" type="button" title="현재 프로젝트 게시글을 글 주소(URL) 포함 CSV로 내려받기">엑셀 다운로드</button><button class="danger admin-only" id="delSelBtn" type="button" disabled>선택 삭제</button><span class="admin-only" id="extStatus"></span></div>
     </div>
     <div class="meta" id="status"></div>
     <div id="table"></div>
@@ -384,8 +385,8 @@ $("#extScopeBtn").addEventListener("click", async () => {
   } catch (er) { alert("지정 실패: " + er.message); }
 });
 $("#extAllBtn").addEventListener("click", async () => {
-  if (!confirm("확장(T) 조회 대상을 기본값으로 되돌립니다.\n(공개 링크 글 전체가 대상, 연결 계정 글은 서버 API가 읽음)\n계속할까요?")) return;
-  try { await api("/api/threads/ext-scope", "POST", { projectId: $("#project").value, reset: true }); alert("확장(T) 조회 대상을 기본값(공개 링크 글 전체)으로 되돌렸습니다."); await refresh(); }
+  if (!confirm("모든 프로젝트의 확장(T) 지정을 전부 해제하고 기본값으로 되돌립니다.\n(공개 링크 글 전체가 대상, 연결 계정 글은 서버 API가 읽음)\n계속할까요?")) return;
+  try { await api("/api/threads/ext-scope", "POST", { reset: true }); alert("모든 프로젝트의 확장(T) 지정을 해제했습니다(기본값: 공개 링크 글 전체)."); await refresh(); }
   catch (er) { alert("실패: " + er.message); }
 });
 $("#accounts").addEventListener("click", async (e) => {
@@ -409,6 +410,7 @@ $("#extNew").addEventListener("click", async () => {
 (async () => {
   me = await api("/api/me");
   document.body.classList.toggle("viewer", isViewer());
+  document.body.classList.toggle("master", !!me.master);
   const canSubmit = me.role === "admin" || me.canSubmit;
   $("#addCard").hidden = !canSubmit;                 // 관리자·대행사만 등록 폼 노출
   $("#submitNote").hidden = !(me.canSubmit && isViewer()); // 대행사 안내 문구

@@ -395,7 +395,7 @@ test("Threads: 확장 프로그램 키로 대상 조회·숫자 보고, 키 없�
     assert.deepStrictEqual(tasks.data.posts.map((p) => p.id), [id]);
     // 전체로 되돌리면 다시 모두 대상
     cookie = saved;
-    await call("POST", "/api/threads/ext-scope", { projectId: pid, reset: true });
+    await call("POST", "/api/threads/ext-scope", { reset: true });
     await call("DELETE", "/api/threads/posts/" + id2);
     saved = cookie; cookie = "";
     tasks = await call("GET", "/api/threads/ext/tasks", null, { "X-Ext-Key": key });

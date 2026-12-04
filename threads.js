@@ -494,10 +494,11 @@ function mount(app, { dataDir }) {
   app.post("/api/threads/ext-scope", requireAdmin, (req, res) => {
     const db = load();
     const body = req.body || {};
+    // "확장대상 전체": 모든 프로젝트의 확장 지정을 전부 해제한다
+    if (body.reset) { for (const p of db.posts) { delete p.extScan; delete p.extOff; } save(db); return res.json({ ok: true, count: db.posts.filter((p) => p.source === "public").length, allProjects: true }); }
     const pid = String(body.projectId || "").trim();
     if (!pid) return res.status(400).json({ error: "invalid_input", message: "프로젝트를 지정하세요." });
     const ps = db.posts.filter((p) => p.projectId === pid);
-    if (body.reset) { for (const p of ps) { delete p.extScan; delete p.extOff; } save(db); const ex = anyExplicitScan(db); return res.json({ ok: true, count: ps.filter((p) => scanTarget(p, ex)).length }); }
     const ids = Array.isArray(body.postIds) ? body.postIds.map(String) : [];
     if (!ids.length) return res.status(400).json({ error: "invalid_input", message: "대상으로 지정할 글을 먼저 체크하세요." });
     let on = 0;

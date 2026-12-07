@@ -48,6 +48,16 @@ test("관리자/회원 권한", async () => {
     const links = Object.fromEntries((await admin.call("GET", `/api/rank?projectId=${p1}`)).data.items.map((i) => [i.keyword, i.link]));
     assert.strictEqual(links.k1b, "https://naver.me/abc");
     assert.strictEqual(links.k1c, null);
+    // 다른 프로젝트로 복사: 원본 유지 + 사본 추가, 같은 프로젝트/중복은 거부
+    const k1item = (await admin.call("GET", `/api/rank?projectId=${p1}`)).data.items.find((i) => i.keyword === "k1");
+    assert.strictEqual((await admin.call("POST", `/api/rank/items/${k1item.id}/copy`, { projectId: p1 })).status, 400); // 같은 프로젝트
+    const cp = await admin.call("POST", `/api/rank/items/${k1item.id}/copy`, { projectId: p2 });
+    assert.strictEqual(cp.status, 200);
+    assert.strictEqual(cp.data.item.projectId, p2);
+    assert.strictEqual(cp.data.item.keyword, "k1");
+    assert.notStrictEqual(cp.data.item.id, k1item.id);
+    assert.ok((await admin.call("GET", `/api/rank?projectId=${p1}`)).data.items.some((i) => i.keyword === "k1")); // 원본 유지
+    assert.strictEqual((await admin.call("POST", `/api/rank/items/${k1item.id}/copy`, { projectId: p2 })).status, 409); // 중복
     assert.strictEqual((await admin.call("POST", "/api/users", { username: "short", password: "1234" })).status, 400);
     assert.strictEqual((await admin.call("POST", "/api/users", { username: "kyobo", password: "kyobopass1", name: "교보", projectIds: [p1] })).status, 201);
     assert.strictEqual((await admin.call("POST", "/api/users", { username: "kyobo", password: "kyobopass1" })).status, 409);
@@ -64,7 +74,7 @@ test("관리자/회원 권한", async () => {
     assert.deepStrictEqual(ok.data.items.map((i) => i.keyword).sort(), ["k1", "k1b", "k1c"]);
     assert.strictEqual((await v.call("GET", `/api/rank?projectId=${p2}`)).status, 403);
     assert.strictEqual((await v.call("GET", "/api/rank")).data.items.length, 3); // 프로젝트가 하나면 자동 지정
-    for (const [m, p, b] of [["POST", "/api/rank/run", { projectId: p1 }], ["POST", "/api/rank/items", { projectId: p1, keyword: "x", titleContains: "y" }], ["DELETE", "/api/rank/items/abc"], ["POST", "/api/rank/search", { keywords: "x" }], ["GET", "/api/users"], ["POST", "/api/users", { username: "evil", password: "evilpass1" }], ["GET", "/api/keywords"], ["POST", "/api/projects", { name: "x" }], ["DELETE", `/api/projects/${p1}`], ["GET", "/api/rank/export"], ["POST", "/api/rank/import", {}], ["GET", "/api/rank/debug?keyword=x"], ["GET", "/api/rank/snapshots"], ["POST", "/api/monitor/run", {}]]) {
+    for (const [m, p, b] of [["POST", "/api/rank/run", { projectId: p1 }], ["POST", "/api/rank/items", { projectId: p1, keyword: "x", titleContains: "y" }], ["POST", "/api/rank/items/abc/copy", { projectId: p2 }], ["DELETE", "/api/rank/items/abc"], ["POST", "/api/rank/search", { keywords: "x" }], ["GET", "/api/users"], ["POST", "/api/users", { username: "evil", password: "evilpass1" }], ["GET", "/api/keywords"], ["POST", "/api/projects", { name: "x" }], ["DELETE", `/api/projects/${p1}`], ["GET", "/api/rank/export"], ["POST", "/api/rank/import", {}], ["GET", "/api/rank/debug?keyword=x"], ["GET", "/api/rank/snapshots"], ["POST", "/api/monitor/run", {}]]) {
       assert.strictEqual((await v.call(m, p, b)).status, 403, `${m} ${p} 는 회원에게 막혀야 함`);
     }
     // 엑셀 다운로드: 회원은 자기 프로젝트만

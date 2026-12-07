@@ -213,8 +213,10 @@ const isViewer = () => me.role === "viewer";
 let pollTimer = null;
 let lastItems = [];
 
+let projectsList = [];
 async function loadProjects() {
   const ps = await api("/api/projects");
+  projectsList = ps;
   $("#project").innerHTML = ps.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
   const saved = localStorage.getItem("rankProject");
   if (saved && ps.some((p) => p.id === saved)) $("#project").value = saved;
@@ -422,7 +424,7 @@ async function refresh() {
       + (isViewer() ? "" : `<td style="text-align:center"><input type="checkbox" data-sel="${esc(i.id)}" aria-label="조회할 항목 선택"${selected.has(i.id) ? " checked" : ""}></td>`)
       + `<td class="l">${esc(i.keyword)}${isViewer() ? "" : ` <button class="kwedit" data-kwedit="${esc(i.id)}" title="키워드 수정">✏️</button>`}</td><td class="l${isDup ? " dup" : ""}"${isDup ? ` title="${esc(dupTip)}" data-cid="${esc(cid)}"` : ""}>${i.link ? `<a class="plink" href="${esc(i.link)}" target="_blank" rel="noopener noreferrer" title="글 열기(새 창)">${esc(i.label)}</a>` : esc(i.label)}${isDup ? `<span class="dupbadge">중복 ${sameAs.length}</span>` : ""}</td><td>${i.createdAt ? esc(i.createdAt.slice(5, 10)) : "-"}<div style="font-size:.82em;color:var(--ink-soft)">(${last ? esc(last.slice(5)) : "-"})</div></td>`;
     h += channels.map((c) => (last ? cell(i.history[last]?.[c.key], vb[c.key][last]?.prev) : '<td class="na">-</td>')).join("");
-    h += `<td class="act">${isViewer() ? "" : `<button class="star${i.favorite ? "" : " off"}" data-fav="${esc(i.id)}" title="즐겨찾기(최상단 고정)">${i.favorite ? "★" : "☆"}</button>`}<button class="ghost" data-more="${esc(i.id)}">${expanded.has(i.id) ? "접기" : "더보기"}</button></td></tr>`;
+    h += `<td class="act">${isViewer() ? "" : `<button class="star${i.favorite ? "" : " off"}" data-fav="${esc(i.id)}" title="즐겨찾기(최상단 고정)">${i.favorite ? "★" : "☆"}</button>`}${isViewer() ? "" : `<button class="ghost" data-copy="${esc(i.id)}" title="다른 프로젝트로 복사">복사</button>`}<button class="ghost" data-more="${esc(i.id)}">${expanded.has(i.id) ? "접기" : "더보기"}</button></td></tr>`;
     if (expanded.has(i.id)) h += detailRow(i, (isViewer() ? 0 : 1) + 3 + channels.length + 1);
   }
   $("#table").innerHTML = h + "</tbody></table></div>" + (d.items.some((i) => Object.keys(i.history).length) ? "" : '<div class="meta">항목을 체크하고 "전체조회"를 누르면 그 항목만 조회합니다(아무것도 체크하지 않으면 전체 조회).</div>');
@@ -519,7 +521,7 @@ $("#runBtn").addEventListener("click", async () => {
   refresh();
 });
 // 체크박스 선택/전체선택
-$("#table").addEventListener("change", (e) => {
+$("#table").addEventListener("change", async (e) => {
   if (e.target.id === "selAll") {
     const check = e.target.checked;
     for (const b of document.querySelectorAll("#table input[data-sel]")) { b.checked = check; check ? selected.add(b.dataset.sel) : selected.delete(b.dataset.sel); }
@@ -527,6 +529,11 @@ $("#table").addEventListener("change", (e) => {
   } else if (e.target.dataset.sel) {
     e.target.checked ? selected.add(e.target.dataset.sel) : selected.delete(e.target.dataset.sel);
     syncSelUI();
+  } else if (e.target.dataset.copyto) {
+    const id = e.target.dataset.copyto, pid = e.target.value;
+    if (!pid) return refresh();
+    try { await api("/api/rank/items/" + id + "/copy", { method: "POST", body: { projectId: pid } }); alert("다른 프로젝트로 복사했습니다(원본은 그대로 유지됩니다)."); refresh(); }
+    catch (er) { alert(er.message || "복사 실패"); refresh(); }
   }
 });
 // 중복 칸에 마우스를 올리면 같은 콘텐츠로 묶인 다른 항목의 칸을 파란 테두리로 표시
@@ -556,6 +563,14 @@ $("#table").addEventListener("click", async (e) => {
     if (!kw || kw === cur) return;
     try { await api("/api/rank/items/" + kwId, { method: "PATCH", body: { keyword: kw } }); refresh(); }
     catch (er) { alert("키워드 수정 실패"); }
+    return;
+  }
+  const copyId = e.target.dataset.copy;
+  if (copyId) {
+    const cur = $("#project").value;
+    const opts = projectsList.filter((p) => p.id !== cur).map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+    if (!opts) { alert("복사할 다른 프로젝트가 없습니다."); return; }
+    e.target.outerHTML = `<select data-copyto="${esc(copyId)}"><option value="">복사할 프로젝트…</option>${opts}</select>`;
     return;
   }
   const moreId = e.target.dataset.more;

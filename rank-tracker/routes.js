@@ -247,6 +247,23 @@ function mount(app, dataDir) {
     res.json({ item: it });
   });
 
+  // 다른 프로젝트로 복사 (원본 유지 + 사본 추가, 기록도 함께 복사)
+  app.post("/api/rank/items/:id/copy", (req, res) => {
+    const db = load();
+    const src = db.items.find((i) => i.id === req.params.id);
+    if (!src) return res.status(404).json({ error: "not_found" });
+    const pid = String((req.body || {}).projectId || "").trim();
+    if (!pid) return res.status(400).json({ error: "invalid_input", message: "복사할 프로젝트를 지정하세요." });
+    if (pid === src.projectId) return res.status(400).json({ error: "invalid_input", message: "같은 프로젝트입니다." });
+    const dup = db.items.some((i) => i.projectId === pid && i.keyword === src.keyword && (i.match || "") === (src.match || "") && (i.titleContains || "") === (src.titleContains || ""));
+    if (dup) return res.status(409).json({ error: "exists", message: "해당 프로젝트에 이미 같은 항목이 있습니다." });
+    const copy = { ...src, id: crypto.randomUUID(), projectId: pid, favorite: false, createdAt: new Date().toISOString() };
+    db.items.push(copy);
+    if (db.history[src.id]) db.history[copy.id] = JSON.parse(JSON.stringify(db.history[src.id])); // 순위·조회수 기록도 복사
+    save(db);
+    res.json({ item: copy });
+  });
+
   // 지금 확인: 응답은 바로 돌려주고 백그라운드에서 조회 (수 분 걸릴 수 있음)
   app.post("/api/rank/run", (req, res) => {
     if (running) return res.status(409).json({ error: "busy" });

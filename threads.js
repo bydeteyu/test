@@ -58,16 +58,40 @@ function isJunkText(s) {
   if (low === "threads" || t === "스레드" || low === "instagram") return true;
   return false;
 }
+// 가상 브라우저(Chromium)는 하나만 띄워 재사용한다. 글마다 새로 실행하면 닫아도
+// 좀비 프로세스가 쌓여 메모리가 서서히 늘기 때문이다(한 번에 하나씩 쓰는 건 browserQueue가 보장).
+//  - 작업마다 context 만 새로 열고 닫는다(쿠키·저장소 격리는 유지, 브라우저는 재사용).
+//  - 일정 시간(기본 30분)이 지나면 브라우저를 통째로 재생성해 장기 누수를 막는다.
+//  - 한 작업이 너무 오래 걸리면(멈춤) 타임아웃으로 브라우저를 강제 종료하고 다음에 새로 띄운다.
 let browserQueue = Promise.resolve();
+let sharedBrowser = null;
+let sharedBrowserAt = 0;
+const BROWSER_MAX_AGE_MS = Number(process.env.THREADS_BROWSER_MAX_AGE_MS || 30 * 60 * 1000);
+const BROWSER_JOB_TIMEOUT_MS = Number(process.env.THREADS_BROWSER_TIMEOUT_MS || 60 * 1000);
+async function closeSharedBrowser() {
+  const b = sharedBrowser;
+  sharedBrowser = null;
+  if (b) { try { await b.close(); } catch { /* 이미 죽었을 수 있음 */ } }
+}
+async function getBrowser() {
+  if (sharedBrowser && sharedBrowser.isConnected() && Date.now() - sharedBrowserAt < BROWSER_MAX_AGE_MS) return sharedBrowser;
+  await closeSharedBrowser(); // 오래됐거나 끊겼으면 닫고 새로
+  let chromium;
+  try { ({ chromium } = require("playwright-core")); } catch { throw new Error("가상 브라우저(playwright-core)가 설치되어 있지 않습니다"); }
+  const exe = process.env.CHROMIUM_PATH || (fs.existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : undefined);
+  sharedBrowser = await chromium.launch({ executablePath: exe, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] });
+  sharedBrowserAt = Date.now();
+  sharedBrowser.on("disconnected", () => { sharedBrowser = null; });
+  return sharedBrowser;
+}
 function browserText(url) {
   const job = browserQueue.then(async () => {
     if (process.env.THREADS_BROWSER === "off") throw new Error("가상 브라우저가 꺼져 있습니다");
-    let chromium;
-    try { ({ chromium } = require("playwright-core")); } catch { throw new Error("가상 브라우저(playwright-core)가 설치되어 있지 않습니다"); }
-    const exe = process.env.CHROMIUM_PATH || (fs.existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : undefined);
-    const browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] });
+    const browser = await getBrowser();
+    let ctx = null;
+    const timer = setTimeout(() => { closeSharedBrowser().catch(() => {}); }, BROWSER_JOB_TIMEOUT_MS); // 멈춘 작업은 브라우저째 강제 종료
     try {
-      const ctx = await browser.newContext({ locale: "ko-KR", timezoneId: "Asia/Seoul", userAgent: WEB_UA, viewport: { width: 1280, height: 900 } });
+      ctx = await browser.newContext({ locale: "ko-KR", timezoneId: "Asia/Seoul", userAgent: WEB_UA, viewport: { width: 1280, height: 900 } });
       const page = await ctx.newPage();
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
       await page.waitForFunction(() => /조회\s*\d|\d\s*views?\b/i.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
@@ -104,7 +128,7 @@ function browserText(url) {
       const counts = {};
       for (const [k, [n, u]] of Object.entries(acts.out)) counts[k] = n == null ? 0 : toCount(n, u);
       return { text: await page.evaluate(() => document.body.innerText), title: await page.title(), counts, seen: acts.seen, bar: acts.bar };
-    } finally { await browser.close().catch(() => {}); }
+    } finally { clearTimeout(timer); if (ctx) { try { await ctx.close(); } catch { /* 브라우저가 이미 닫혔을 수 있음 */ } } } // context 만 닫고 브라우저는 재사용
   });
   browserQueue = job.catch(() => {});
   return job;

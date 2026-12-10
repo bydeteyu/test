@@ -68,6 +68,8 @@ def _run_scheduled_monitor(monitor_id):
     m = monitor_store.get_monitor(monitor_id)
     if not m or not m.get("keywords"):
         return
+    if m.get("paused"):
+        return  # 일시 중지된 모니터는 자동 실행하지 않는다
     if not _run_lock.acquire(timeout=RUN_LOCK_TIMEOUT):
         return  # 다른 실행이 너무 오래 걸리고 있음 — 이번 회차는 건너뜀 (스레드가 무한정 쌓이는 것 방지)
     try:
@@ -77,6 +79,9 @@ def _run_scheduled_monitor(monitor_id):
 
 
 def _schedule_monitor(monitor):
+    if monitor.get("paused"):
+        _unschedule_monitor(monitor["id"])  # 중지된 모니터는 스케줄에서 제거
+        return
     schedule_time = monitor.get("schedule_time") or monitor_store.DEFAULT_SCHEDULE_TIME
     hour, minute = (int(x) for x in schedule_time.split(":"))
     schedule_day = monitor.get("schedule_day") or monitor_store.DEFAULT_SCHEDULE_DAY
@@ -460,6 +465,7 @@ def _monitor_summary(m):
         "schedule_day": m.get("schedule_day") or monitor_store.DEFAULT_SCHEDULE_DAY,
         "schedule_label": _schedule_label(m),
         "keyword_count": len(m.get("keywords", [])),
+        "paused": bool(m.get("paused", False)),
         "last_run": {"ran_at": last["ran_at"], "total_hits": last["total_hits"]} if last else None,
     }
 
@@ -489,7 +495,7 @@ def api_monitor_detail(monitor_id):
         _unschedule_monitor(monitor_id)
         return jsonify({"ok": True})
     data = request.get_json(force=True)
-    m = monitor_store.update_monitor(monitor_id, data.get("name"), data.get("slack_webhook_url"), data.get("schedule_time"), data.get("schedule_day"))
+    m = monitor_store.update_monitor(monitor_id, data.get("name"), data.get("slack_webhook_url"), data.get("schedule_time"), data.get("schedule_day"), data.get("paused"))
     _schedule_monitor(m)
     return jsonify({"monitor": _monitor_summary(m)})
 

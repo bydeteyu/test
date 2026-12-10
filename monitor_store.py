@@ -145,6 +145,7 @@ def create_monitor(name: str, slack_webhook_url: str = "", schedule_time: str = 
         "keywords": [],
         "schedule_time": normalize_schedule_time(schedule_time),
         "schedule_day": normalize_schedule_day(schedule_day),
+        "paused": False,  # 일시 중지(자동 실행 안 함). 기존 데이터에 없으면 False로 간주한다.
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     with _lock:
@@ -160,6 +161,7 @@ def update_monitor(
     slack_webhook_url: str | None = None,
     schedule_time: str | None = None,
     schedule_day: str | None = None,
+    paused: bool | None = None,
 ) -> dict | None:
     with _lock:
         monitors = _read_monitors()
@@ -174,6 +176,8 @@ def update_monitor(
                     m["schedule_time"] = normalize_schedule_time(schedule_time)
                 if schedule_day is not None:
                     m["schedule_day"] = normalize_schedule_day(schedule_day)
+                if paused is not None:
+                    m["paused"] = bool(paused)
                 updated = m
                 break
         if updated:

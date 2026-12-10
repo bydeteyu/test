@@ -53,6 +53,8 @@ button.bulk-add:hover { background: #02a84b; }
 .mon-item { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1.5px solid #eceef4; border-radius: 10px; text-decoration: none; color: inherit; }
 .mon-item:hover { border-color: #1976d2; }
 .mon-item.active { border-color: #1976d2; background: #f3f8ff; }
+.mon-item.paused { background: #fafafa; border-style: dashed; }
+.mon-item.paused .name { color: #9aa0a6; }
 .mon-item .name { font-weight: 700; font-size: .92rem; }
 .mon-item .meta { font-size: .78rem; color: #888; margin-top: 2px; }
 .mon-item .del { background: none; color: #c62828; font-size: .78rem; padding: 4px 8px; }
@@ -253,12 +255,16 @@ async function loadMonitors() {
       const slackBadge = m.slack_configured
         ? `<span class="badge-slack on">슬랙 ${m.has_own_webhook ? '전용' : '기본'}</span>`
         : `<span class="badge-slack off">슬랙 미설정</span>`;
+      const pausedBadge = m.paused ? `<span class="badge-slack off">⏸ 중지됨</span>` : '';
+      if (m.paused) el.classList.add('paused');
+      const pauseBtn = `<button class="pause" onclick="event.preventDefault(); event.stopPropagation(); togglePause('${m.id}', ${m.paused})" style="background:${m.paused ? '#2e7d32' : '#fff'}; color:${m.paused ? '#fff' : '#b45309'}; border:1px solid ${m.paused ? '#2e7d32' : '#f0b67f'}; border-radius:6px; padding:6px 12px; font-size:.8rem; font-weight:600; cursor:pointer;">${m.paused ? '▶ 재개' : '⏸ 중지'}</button>`;
       el.innerHTML = `
         <div>
-          <span class="name">${esc(m.name)}${slackBadge}</span>
+          <span class="name">${esc(m.name)}${slackBadge}${pausedBadge}</span>
           <div class="meta">${esc(m.schedule_label || ('매일 '+m.schedule_time))} · 키워드 ${m.keyword_count}개 · ${lastLine}</div>
         </div>
         <div style="display:flex; gap:8px; align-items:center;">
+          ${pauseBtn}
           <button class="backup" onclick="event.preventDefault(); event.stopPropagation(); backupMonitor('${m.id}')" style="background:#1976d2; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:.8rem; font-weight:600; cursor:pointer;">백업</button>
           <button class="del" onclick="event.preventDefault(); event.stopPropagation(); deleteMonitor('${m.id}', '${esc(m.name).replace(/'/g,"\\'")}')">삭제</button>
         </div>
@@ -290,6 +296,16 @@ async function createMonitor() {
   nameInput.value = '';
   webhookInput.value = '';
   location.href = '/keywords?monitor=' + encodeURIComponent(data.monitor.id);
+}
+
+async function togglePause(id, paused) {
+  // paused=현재 상태. true면 재개(=중지 해제), false면 중지로 전환.
+  await fetch('/api/monitors/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paused: !paused }),
+  });
+  loadMonitors();
 }
 
 async function deleteMonitor(id, name) {

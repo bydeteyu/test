@@ -107,6 +107,20 @@ function mount(app, { dataDir } = {}) {
     res.json({ ok: true, removed: before - p.entries.length, balance: balanceOf(p) });
   });
 
+  // 백업/복원: partners.json 전체를 한 파일로 내려받고 다시 올린다.
+  app.get("/api/partners/backup", requireAdmin, (req, res) => {
+    res.set("Content-Disposition", `attachment; filename="partners-backup-${today()}.json"`);
+    res.type("application/json").send(JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), data: load() }, null, 2));
+  });
+  app.post("/api/partners/import", requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const incoming = body.data && typeof body.data === "object" ? body.data : body; // {version,data} 또는 원본 모두 허용
+    if (!incoming || !Array.isArray(incoming.partners)) return res.status(400).json({ error: "invalid", message: "백업 파일 형식이 올바르지 않습니다(partners 배열이 없음)." });
+    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-import-${new Date().toISOString().replace(/[:.]/g, "-")}`); // 덮어쓰기 전 보관
+    save({ partners: incoming.partners });
+    res.json({ ok: true, partners: incoming.partners.length });
+  });
+
   return { load, balanceOf };
 }
 

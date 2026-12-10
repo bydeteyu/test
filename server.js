@@ -563,3 +563,6 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`keyword-research-board listening on port ${PORT}`);
 });
+
+// 메모리 진단 로그(동작 변화 없음). 원인이 Node 데이터인지 Chromium 좀비인지 판별용.
+require("./memlog").start();

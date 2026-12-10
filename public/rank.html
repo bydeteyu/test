@@ -109,9 +109,11 @@ tr.detail>td{background:var(--surface-2);padding:14px;white-space:normal;text-al
 th.sortable{cursor:pointer;white-space:nowrap}th.sortable:hover{text-decoration:underline}th .arr{font-size:.72em;color:var(--ink-soft)}
 tr.fav>td{background:var(--warn-soft)}
 .kwedit{border:none;background:transparent;cursor:pointer;font-size:.85rem;padding:0 2px;opacity:.6}.kwedit:hover{opacity:1}
-.notebtn{border:none;background:transparent;cursor:pointer;font-size:.9rem;line-height:1;padding:0;margin-right:3px;vertical-align:middle;opacity:.3;filter:grayscale(1)}
-.notebtn.has{opacity:1;filter:none}
-button.notebtn:hover{opacity:1;filter:none}
+.notebtn{border:none;background:transparent;cursor:pointer;font-size:.9rem;line-height:1;padding:0;margin-right:3px;vertical-align:middle}
+.notebtn.has{opacity:1}
+.notebtn.add{display:none;opacity:.35;filter:grayscale(1)} /* 비고가 없으면 평소엔 숨기고, 행에 커서를 올렸을 때만 추가 아이콘 */
+#table tbody tr:hover .notebtn.add{display:inline}
+.notebtn.add:hover{opacity:1;filter:none}
 </style>
 </head>
 <body>
@@ -437,9 +439,11 @@ async function refresh() {
     const why = cid.startsWith("a:") ? `같은 글 번호(${cid.slice(2)})` : cid.startsWith("t:") ? "같은 제목" : "같은 주소";
     const dupTip = isDup ? `${why} · 이 콘텐츠와 겹치는 항목:\n` + sameAs.filter((x) => x.id !== i.id).map((x) => `- [${x.keyword}] ${x.label}`).join("\n") : "";
     // 비고: 콘텐츠 앞 말풍선 아이콘. 커서를 올리면 내용이 툴팁으로 보인다(관리자는 눌러서 수정).
-    const noteBtn = isViewer()
-      ? (i.note ? `<span class="notebtn has" title="비고: ${esc(i.note)}">💬</span> ` : "")
-      : `<button class="notebtn${i.note ? " has" : ""}" data-noteedit="${esc(i.id)}" title="${i.note ? "비고: " + esc(i.note) : "비고 추가"}">💬</button> `;
+    const noteBtn = i.note
+      ? (isViewer()
+          ? `<span class="notebtn has" title="비고: ${esc(i.note)}">💬</span> `
+          : `<button class="notebtn has" data-noteedit="${esc(i.id)}" title="비고: ${esc(i.note)}">💬</button> `)
+      : (isViewer() ? "" : `<button class="notebtn add" data-noteedit="${esc(i.id)}" title="비고 추가">💬</button> `);
     h += `<tr class="${i.favorite ? "fav" : ""}">`
       + (isViewer() ? "" : `<td style="text-align:center"><input type="checkbox" data-sel="${esc(i.id)}" aria-label="조회할 항목 선택"${selected.has(i.id) ? " checked" : ""}></td>`)
       + `<td class="l">${esc(i.keyword)}${isViewer() ? "" : ` <button class="kwedit" data-kwedit="${esc(i.id)}" title="키워드 수정">✏️</button>`}</td><td class="l${isDup ? " dup" : ""}"${isDup ? ` title="${esc(dupTip)}" data-cid="${esc(cid)}"` : ""}>${noteBtn}${i.link ? `<a class="plink" href="${esc(i.link)}" target="_blank" rel="noopener noreferrer" title="글 열기(새 창)">${esc(i.label)}</a>` : esc(i.label)}${isDup ? `<span class="dupbadge">중복 ${sameAs.length}</span>` : ""}</td><td>${i.createdAt ? esc(i.createdAt.slice(5, 10)) : "-"}${isViewer() ? "" : ` <button class="kwedit" data-dateedit="${esc(i.id)}" title="등록일 수정">✏️</button>`}<div style="font-size:.82em;color:var(--ink-soft)">(${last ? esc(last.slice(5)) : "-"})</div></td>`;

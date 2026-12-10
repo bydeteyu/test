@@ -109,6 +109,11 @@ tr.detail>td{background:var(--surface-2);padding:14px;white-space:normal;text-al
 th.sortable{cursor:pointer;white-space:nowrap}th.sortable:hover{text-decoration:underline}th .arr{font-size:.72em;color:var(--ink-soft)}
 tr.fav>td{background:var(--warn-soft)}
 .kwedit{border:none;background:transparent;cursor:pointer;font-size:.85rem;padding:0 2px;opacity:.6}.kwedit:hover{opacity:1}
+.notebtn{border:none;background:transparent;cursor:pointer;font-size:.9rem;line-height:1;padding:0;margin-right:3px;vertical-align:middle}
+.notebtn.has{opacity:1}
+.notebtn.add{display:none;opacity:.35;filter:grayscale(1)} /* 비고가 없으면 평소엔 숨기고, 행에 커서를 올렸을 때만 추가 아이콘 */
+#table tbody tr:hover .notebtn.add{display:inline}
+.notebtn.add:hover{opacity:1;filter:none}
 </style>
 </head>
 <body>
@@ -223,18 +228,32 @@ async function loadProjects() {
 }
 
 // 순위를 알 수 없는 노출(통합검색에서 링크로 식별하지 못하고 본문에서만 찾은 경우)은 "노출"로 표시한다.
-function cell(rec, prevViews) {
+function delta(diff, abbr) { // (+12) / (−3) / (+0) 표시
+  if (diff == null) return "";
+  const n = Math.abs(diff).toLocaleString();
+  return ` <span class="delta${diff === 0 ? " zero" : ""}">(${diff > 0 ? "+" : diff < 0 ? "−" : "+"}${n})</span>`;
+}
+function cell(rec, prevViews, prevComments) {
   if (!rec || rec.status === "error") return '<td class="na">-</td>';
   let v = "";
   if (rec.views != null) {
-    const diff = prevViews != null ? rec.views - prevViews : null;
-    const dl = diff == null ? "" : ` <span class="delta${diff === 0 ? " zero" : ""}">(${diff > 0 ? "+" : diff < 0 ? "−" : "+"}${Math.abs(diff).toLocaleString()})</span>`;
-    v = `<div class="sub">조회 ${Number(rec.views).toLocaleString()}${dl}</div>`;
+    v = `<div class="sub">조회 ${Number(rec.views).toLocaleString()}${delta(prevViews != null ? rec.views - prevViews : null)}</div>`;
   } else if (rec.viewsNote) {
-    v = `<div class="sub" title="${esc(rec.viewsNote)}">조회수 확인 불가</div>`;
+    // 조회수를 못 얻었지만 직전 조회수가 있으면 그 값을 (OUT)으로 남긴다
+    v = prevViews != null
+      ? `<div class="sub" title="${esc(rec.viewsNote)}">조회 ${Number(prevViews).toLocaleString()} <span class="delta zero">(OUT)</span></div>`
+      : `<div class="sub" title="${esc(rec.viewsNote)}">조회수 확인 불가</div>`;
   }
+  // 댓글 개수(어제 대비 증감). 조회수를 못 얻은 날은 표시하지 않는다.
+  if (rec.comments != null) v += `<div class="sub">댓글 ${Number(rec.comments).toLocaleString()}${delta(prevComments != null ? rec.comments - prevComments : null)}</div>`;
   if (rec.status === "hit" && rec.rank == null) return `<td class="hit">노출${v}</td>`;
   return rec.status === "hit" ? `<td class="hit">${rec.rank}위${v}</td>` : `<td class="miss">${$("#maxRank").textContent}위 밖${v}</td>`;
+}
+// 해당 날짜(미포함) 이전의 마지막 숫자 값 (조회수/댓글)
+function prevVal(item, ckey, beforeDate, field) {
+  const dates = Object.keys(item.history || {}).filter((d) => d < beforeDate).sort();
+  for (let j = dates.length - 1; j >= 0; j--) { const v = item.history[dates[j]]?.[ckey]?.[field]; if (typeof v === "number") return v; }
+  return null;
 }
 
 // ---- 중복 콘텐츠 판별: 같은 프로젝트에서 같은 글(글번호 또는 제목 문구)이 둘 이상 등록되면 중복 ----
@@ -414,16 +433,21 @@ async function refresh() {
   const dups = dupInfo(d.items);
   for (const i of sortItems(d.items)) {
     const last = Object.keys(i.history).sort().pop(); // 가장 최근 기록만 표에 표시 (누적 기록은 더보기 차트에서)
-    const vb = viewsByChannel(i);
     const sameAs = dups[contentId(i)] || [];
     const isDup = sameAs.length > 1;
     const cid = contentId(i);
     const why = cid.startsWith("a:") ? `같은 글 번호(${cid.slice(2)})` : cid.startsWith("t:") ? "같은 제목" : "같은 주소";
     const dupTip = isDup ? `${why} · 이 콘텐츠와 겹치는 항목:\n` + sameAs.filter((x) => x.id !== i.id).map((x) => `- [${x.keyword}] ${x.label}`).join("\n") : "";
+    // 비고: 콘텐츠 앞 말풍선 아이콘. 커서를 올리면 내용이 툴팁으로 보인다(관리자는 눌러서 수정).
+    const noteBtn = i.note
+      ? (isViewer()
+          ? `<span class="notebtn has" title="비고: ${esc(i.note)}">💬</span> `
+          : `<button class="notebtn has" data-noteedit="${esc(i.id)}" title="비고: ${esc(i.note)}">💬</button> `)
+      : (isViewer() ? "" : `<button class="notebtn add" data-noteedit="${esc(i.id)}" title="비고 추가">💬</button> `);
     h += `<tr class="${i.favorite ? "fav" : ""}">`
       + (isViewer() ? "" : `<td style="text-align:center"><input type="checkbox" data-sel="${esc(i.id)}" aria-label="조회할 항목 선택"${selected.has(i.id) ? " checked" : ""}></td>`)
-      + `<td class="l">${esc(i.keyword)}${isViewer() ? "" : ` <button class="kwedit" data-kwedit="${esc(i.id)}" title="키워드 수정">✏️</button>`}</td><td class="l${isDup ? " dup" : ""}"${isDup ? ` title="${esc(dupTip)}" data-cid="${esc(cid)}"` : ""}>${i.link ? `<a class="plink" href="${esc(i.link)}" target="_blank" rel="noopener noreferrer" title="글 열기(새 창)">${esc(i.label)}</a>` : esc(i.label)}${isDup ? `<span class="dupbadge">중복 ${sameAs.length}</span>` : ""}</td><td>${i.createdAt ? esc(i.createdAt.slice(5, 10)) : "-"}<div style="font-size:.82em;color:var(--ink-soft)">(${last ? esc(last.slice(5)) : "-"})</div></td>`;
-    h += channels.map((c) => (last ? cell(i.history[last]?.[c.key], vb[c.key][last]?.prev) : '<td class="na">-</td>')).join("");
+      + `<td class="l">${esc(i.keyword)}${isViewer() ? "" : ` <button class="kwedit" data-kwedit="${esc(i.id)}" title="키워드 수정">✏️</button>`}</td><td class="l${isDup ? " dup" : ""}"${isDup ? ` title="${esc(dupTip)}" data-cid="${esc(cid)}"` : ""}>${noteBtn}${i.link ? `<a class="plink" href="${esc(i.link)}" target="_blank" rel="noopener noreferrer" title="글 열기(새 창)">${esc(i.label)}</a>` : esc(i.label)}${isDup ? `<span class="dupbadge">중복 ${sameAs.length}</span>` : ""}</td><td>${i.createdAt ? esc(i.createdAt.slice(5, 10)) : "-"}${isViewer() ? "" : ` <button class="kwedit" data-dateedit="${esc(i.id)}" title="등록일 수정">✏️</button>`}<div style="font-size:.82em;color:var(--ink-soft)">(${last ? esc(last.slice(5)) : "-"})</div></td>`;
+    h += channels.map((c) => (last ? cell(i.history[last]?.[c.key], prevVal(i, c.key, last, "views"), prevVal(i, c.key, last, "comments")) : '<td class="na">-</td>')).join("");
     h += `<td class="act">${isViewer() ? "" : `<button class="star${i.favorite ? "" : " off"}" data-fav="${esc(i.id)}" title="즐겨찾기(최상단 고정)">${i.favorite ? "★" : "☆"}</button>`}${isViewer() ? "" : `<button class="ghost" data-copy="${esc(i.id)}" title="다른 프로젝트로 복사">복사</button>`}<button class="ghost" data-more="${esc(i.id)}">${expanded.has(i.id) ? "접기" : "더보기"}</button></td></tr>`;
     if (expanded.has(i.id)) h += detailRow(i, (isViewer() ? 0 : 1) + 3 + channels.length + 1);
   }
@@ -563,6 +587,27 @@ $("#table").addEventListener("click", async (e) => {
     if (!kw || kw === cur) return;
     try { await api("/api/rank/items/" + kwId, { method: "PATCH", body: { keyword: kw } }); refresh(); }
     catch (er) { alert("키워드 수정 실패"); }
+    return;
+  }
+  const noteId = e.target.dataset.noteedit;
+  if (noteId) {
+    const it = lastItems.find((x) => x.id === noteId);
+    const val = prompt("비고(메모)를 입력하세요. 비우면 삭제됩니다.", it ? it.note || "" : "");
+    if (val == null) return;
+    try { await api("/api/rank/items/" + noteId, { method: "PATCH", body: { note: val.trim() } }); refresh(); }
+    catch (er) { alert("비고 수정 실패"); }
+    return;
+  }
+  const dateId = e.target.dataset.dateedit;
+  if (dateId) {
+    const it = lastItems.find((x) => x.id === dateId);
+    const cur = it && it.createdAt ? it.createdAt.slice(0, 10) : "";
+    const val = prompt("등록일 수정 (YYYY-MM-DD)", cur);
+    if (val == null) return;
+    const s = val.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return alert("YYYY-MM-DD 형식으로 입력하세요. 예: 2026-12-10");
+    try { await api("/api/rank/items/" + dateId, { method: "PATCH", body: { createdAt: s } }); refresh(); }
+    catch (er) { alert("등록일 수정 실패"); }
     return;
   }
   const copyId = e.target.dataset.copy;

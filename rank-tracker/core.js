@@ -154,7 +154,9 @@ async function lookupCafeViews(key, art) {
     trace.keys = Object.keys(j || {});
     trace.resultKeys = Object.keys(j?.result || {});
     const n = j?.result?.article?.readCount ?? j?.result?.readCount;
-    if (Number.isFinite(Number(n)) && n !== null && n !== undefined) return { views: Number(n), trace };
+    const cRaw = j?.result?.article?.commentCount ?? j?.result?.commentCount ?? j?.result?.comments?.count ?? j?.result?.commentList?.length;
+    const comments = Number.isFinite(Number(cRaw)) && cRaw !== null && cRaw !== undefined ? Number(cRaw) : null;
+    if (Number.isFinite(Number(n)) && n !== null && n !== undefined) return { views: Number(n), comments, trace };
     if (j?.result?.errorCode || j?.message?.error) return { views: null, reason: art ? "검색 유입으로도 열리지 않는 글(비공개)" : "가입 필요 또는 비공개 카페", trace: { ...trace, error: j.result?.errorCode || j.message.error } };
     return { views: null, reason: "응답에 조회수가 없음", trace };
   } catch (e) {
@@ -165,11 +167,11 @@ async function lookupCafeViews(key, art) {
 
 async function fetchCafeViews(key, { debug = false, art = null } = {}) {
   const cached = viewCache.get(key);
-  if (!debug && cached && Date.now() - cached.t < VIEW_CACHE_MS) return { views: cached.v };
+  if (!debug && cached && Date.now() - cached.t < VIEW_CACHE_MS) return { views: cached.v, comments: cached.c };
   const r = await lookupCafeViews(key, art);
-  if (debug) return { views: r.views, reason: r.reason, ...r.trace };
-  if (r.views !== null) viewCache.set(key, { t: Date.now(), v: r.views }); // 실패는 캐시하지 않음
-  return { views: r.views, reason: r.reason };
+  if (debug) return { views: r.views, comments: r.comments, reason: r.reason, ...r.trace };
+  if (r.views !== null) viewCache.set(key, { t: Date.now(), v: r.views, c: r.comments ?? null }); // 실패는 캐시하지 않음
+  return { views: r.views, comments: r.comments ?? null, reason: r.reason };
 }
 
 // 네이버 단축 주소(naver.me 등)를 따라가 최종 주소를 얻는다. 네이버 도메인만 허용(리다이렉트 중에도 확인).

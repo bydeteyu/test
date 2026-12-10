@@ -58,6 +58,12 @@ test("관리자/회원 권한", async () => {
     assert.notStrictEqual(cp.data.item.id, k1item.id);
     assert.ok((await admin.call("GET", `/api/rank?projectId=${p1}`)).data.items.some((i) => i.keyword === "k1")); // 원본 유지
     assert.strictEqual((await admin.call("POST", `/api/rank/items/${k1item.id}/copy`, { projectId: p2 })).status, 409); // 중복
+    // 비고(note)·등록일(createdAt) 수정
+    await admin.call("PATCH", `/api/rank/items/${k1item.id}`, { note: "담당자 확인 필요" });
+    await admin.call("PATCH", `/api/rank/items/${k1item.id}`, { createdAt: "2026-01-02" });
+    const edited = (await admin.call("GET", `/api/rank?projectId=${p1}`)).data.items.find((i) => i.id === k1item.id);
+    assert.strictEqual(edited.note, "담당자 확인 필요");
+    assert.strictEqual(edited.createdAt.slice(0, 10), "2026-01-02");
     assert.strictEqual((await admin.call("POST", "/api/users", { username: "short", password: "1234" })).status, 400);
     assert.strictEqual((await admin.call("POST", "/api/users", { username: "kyobo", password: "kyobopass1", name: "교보", projectIds: [p1] })).status, 201);
     assert.strictEqual((await admin.call("POST", "/api/users", { username: "kyobo", password: "kyobopass1" })).status, 409);

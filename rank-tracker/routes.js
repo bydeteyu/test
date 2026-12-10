@@ -117,6 +117,7 @@ function mount(app, dataDir) {
             if (v && v.views !== null) rc.views = v.views;
             else if (v && v.reason) rc.viewsNote = v.reason;
             else if (note && (rc.status === "hit" || !hitList.length)) rc.viewsNote = note;
+            if (v && v.comments != null) rc.comments = v.comments; // 댓글 개수(있을 때만)
           }
           prune((db.history[it.id] ??= {}))[date] = rec;
         }
@@ -243,6 +244,12 @@ function mount(app, dataDir) {
     const b = req.body || {};
     if (typeof b.favorite === "boolean") it.favorite = b.favorite;
     if (typeof b.keyword === "string" && b.keyword.trim()) it.keyword = b.keyword.trim().slice(0, 100);
+    if (typeof b.note === "string") it.note = b.note.trim().slice(0, 200); // 비고(메모)
+    if (typeof b.createdAt === "string" && b.createdAt.trim()) { // 등록일 수정 (YYYY-MM-DD 또는 ISO)
+      const s = b.createdAt.trim();
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(s + "T00:00:00.000Z") : new Date(s);
+      if (!isNaN(d.getTime())) it.createdAt = d.toISOString();
+    }
     save(db);
     res.json({ item: it });
   });

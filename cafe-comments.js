@@ -292,6 +292,21 @@ function mount(app, { dataDir } = {}) {
     }, 10 * 60 * 1000).unref();
   }
 
+  // 백업/복원: cafe-comments.json 전체를 한 파일로 내려받고 다시 올린다.
+  app.get("/api/cafe-comments/backup", requireAdmin, (req, res) => {
+    const stamp = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    res.set("Content-Disposition", `attachment; filename="cafe-comments-backup-${stamp}.json"`);
+    res.type("application/json").send(JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), data: load() }, null, 2));
+  });
+  app.post("/api/cafe-comments/import", requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const incoming = body.data && typeof body.data === "object" ? body.data : body; // {version,data} 또는 원본 모두 허용
+    if (!incoming || !Array.isArray(incoming.items)) return res.status(400).json({ error: "invalid", message: "백업 파일 형식이 올바르지 않습니다(items 배열이 없음)." });
+    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-import-${new Date().toISOString().replace(/[:.]/g, "-")}`); // 덮어쓰기 전 보관
+    save({ items: incoming.items, meta: incoming.meta || {} });
+    res.json({ ok: true, items: incoming.items.length });
+  });
+
   return { fetchComments, authorPresent, checkItem };
 }
 

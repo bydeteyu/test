@@ -42,7 +42,13 @@ a.plink{color:var(--accent);text-decoration:none;font-size:.82rem;white-space:no
 </head>
 <body>
 <div class="wrap">
-  <header><h1>카페 댓글 체크</h1></header>
+  <header style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h1>카페 댓글 체크</h1>
+    <div style="display:flex;gap:8px;align-items:center">
+      <a href="/api/cafe-comments/backup" download><button type="button" title="카페 댓글 데이터 전체를 파일로 내려받기">백업</button></a>
+      <button type="button" id="restoreBtn" title="백업 파일에서 복원">복원</button>
+      <input type="file" id="restoreFile" accept="application/json,.json" hidden>
+    </div>
+  </header>
   <div class="meta">등록한 카페 글에 <b>지정한 작성자의 댓글이 유지되고 있는지</b> 매일 오전 11시(KST)에 확인합니다. 함께 <b>카페 검색 순위</b>(검색어로 카페 탭 검색, 1~30위, 범위 밖이면 "30위 밖")도 기록합니다. 검색어·제목으로 글을 찾고 등록한 주소로 확인합니다.</div>
 
   <div class="msg" id="flash"></div>
@@ -151,6 +157,15 @@ $("#rows").addEventListener("click",async(e)=>{
     catch(err){ flash(err.message,"err"); }
     return;
   }
+});
+// 백업 파일에서 복원
+$("#restoreBtn").addEventListener("click",()=>$("#restoreFile").click());
+$("#restoreFile").addEventListener("change",async(e)=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!confirm("현재 카페 댓글 체크 데이터를 이 백업 파일 내용으로 덮어씁니다. 계속할까요?")){e.target.value="";return;}
+  try{const data=JSON.parse(await f.text());const r=await api("/api/cafe-comments/import","POST",data);flash(`복원 완료: 항목 ${r.items}개`);await refresh();}
+  catch(err){flash("복원 실패 — 카페 댓글 체크 백업 파일인지 확인하세요.","err");}
+  e.target.value="";
 });
 refresh().catch(()=>{});
 </script>

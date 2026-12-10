@@ -73,6 +73,35 @@ test("마스터 전용 입출금 + admin 은 마스터 수정/삭제 불가", as
     assert.strictEqual((await admin.call("GET", "/api/finance/log")).status, 403);
     assert.strictEqual((await admin.call("POST", `/api/finance/${a.data.entry.id}/restore`)).status, 403);
 
+    // ── 백업/복원: 업체 관리·카페 댓글(관리자) + 전체 백업(마스터 전용) ──
+    const pc = await admin.call("POST", "/api/partners", { name: "백업테스트업체" });
+    assert.strictEqual(pc.status, 201);
+    const pbkRaw = await fetch(base + "/api/partners/backup", { headers: { cookie: admin.cookie() } });
+    assert.match(pbkRaw.headers.get("content-disposition"), /partners-backup-/);
+    assert.ok((await pbkRaw.json()).data.partners.some((p) => p.name === "백업테스트업체"));
+    assert.strictEqual((await admin.call("POST", "/api/partners/import", { data: { partners: [{ id: "x1", name: "복원된업체", entries: [] }] } })).data.partners, 1);
+    assert.deepStrictEqual((await admin.call("GET", "/api/partners")).data.partners.map((p) => p.name), ["복원된업체"]);
+    assert.strictEqual((await admin.call("POST", "/api/partners/import", { data: { notPartners: [] } })).status, 400);
+
+    const cbkRaw = await fetch(base + "/api/cafe-comments/backup", { headers: { cookie: admin.cookie() } });
+    assert.match(cbkRaw.headers.get("content-disposition"), /cafe-comments-backup-/);
+    assert.strictEqual((await admin.call("POST", "/api/cafe-comments/import", { data: { items: [{ id: "c1", keyword: "k", url: "cafe.naver.com/x/1", author: "홍길동" }] } })).data.items, 1);
+    assert.strictEqual((await admin.call("POST", "/api/cafe-comments/import", { data: {} })).status, 400);
+
+    // 전체 백업: 마스터만, admin 은 차단
+    assert.strictEqual((await admin.call("GET", "/api/backup/all")).status, 403);
+    const fullRaw = await fetch(base + "/api/backup/all", { headers: { cookie: master.cookie() } });
+    assert.match(fullRaw.headers.get("content-disposition"), /full-backup-\d{4}-\d{2}-\d{2}\.json/);
+    const full = await fullRaw.json();
+    assert.strictEqual(full.kind, "full");
+    assert.ok(full.files && "partners" in full.files && "finance" in full.files);
+    assert.ok(full.files.partners.partners.some((p) => p.name === "복원된업체"));
+    assert.strictEqual((await master.call("POST", "/api/backup/all", { kind: "x", files: {} })).status, 400);
+    const rest = await master.call("POST", "/api/backup/all", { kind: "full", files: { partners: { partners: [{ id: "z", name: "전체복원업체", entries: [] }] } } });
+    assert.ok(rest.data.restored.includes("partners.json"));
+    assert.deepStrictEqual((await admin.call("GET", "/api/partners")).data.partners.map((p) => p.name), ["전체복원업체"]);
+    assert.strictEqual((await admin.call("POST", "/api/backup/all", { kind: "full", files: {} })).status, 403);
+
     // 분류/거래처 드롭다운 목록: 입력된 값으로 시작 + 추가/제거, 새 내역 값은 자동 등록
     const o0 = (await master.call("GET", "/api/finance/options")).data;
     assert.ok(o0.categories.includes("광고비") && o0.counterparties.length >= 0);

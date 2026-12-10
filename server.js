@@ -556,6 +556,45 @@ app.locals.cafeComments = require("./cafe-comments").mount(app, { dataDir: DATA_
 app.locals.partners = require("./partners").mount(app, { dataDir: DATA_DIR });
 app.locals.finance = require("./finance").mount(app, { dataDir: DATA_DIR, auth });
 
+// ---- 전체 백업/복원: 모든 도구 데이터를 한 파일로 (마스터 전용) ----
+// 각 도구는 자기 백업이 따로 있지만, 이 엔드포인트는 전부를 한 번에 담는다.
+const BACKUP_FILES = {
+  db: "db.json",                 // 프로젝트·키워드 리서치·카페 모니터링
+  rank: "rank.json",             // 순위 체크(카페)
+  threads: "threads.json",       // 순위 체크(Threads)
+  finance: "finance.json",       // 경영관리
+  financeLog: "finance-log.json",
+  partners: "partners.json",     // 업체 관리
+  cafeComments: "cafe-comments.json", // 카페 댓글 체크
+  experiments: "experiments.json",    // 실험 노트
+  users: "users.json",           // 계정
+};
+app.get("/api/backup/all", auth.requireMaster, (req, res) => {
+  const out = {};
+  for (const [k, name] of Object.entries(BACKUP_FILES)) {
+    const p = path.join(DATA_DIR, name);
+    try { out[k] = fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf-8")) : null; } catch { out[k] = null; }
+  }
+  const stamp = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  res.set("Content-Disposition", `attachment; filename="full-backup-${stamp}.json"`);
+  res.type("application/json").send(JSON.stringify({ version: 1, kind: "full", exportedAt: new Date().toISOString(), files: out }, null, 2));
+});
+app.post("/api/backup/all", auth.requireMaster, (req, res) => {
+  const body = req.body || {};
+  const files = body.files && typeof body.files === "object" ? body.files : null;
+  if (!files || body.kind !== "full") return res.status(400).json({ error: "invalid", message: "전체 백업 파일이 아닙니다(kind=full / files 없음)." });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const restored = [];
+  for (const [k, name] of Object.entries(BACKUP_FILES)) {
+    if (!(k in files) || files[k] == null) continue; // 백업에 없는 항목은 건드리지 않는다
+    const p = path.join(DATA_DIR, name);
+    if (fs.existsSync(p)) fs.copyFileSync(p, `${p}.before-import-${stamp}`); // 덮어쓰기 전 현재 파일 보관
+    fs.writeFileSync(p, JSON.stringify(files[k], null, 2));
+    restored.push(name);
+  }
+  res.json({ ok: true, restored });
+});
+
 // HTML 은 항상 서버에 새 버전을 확인하게 해서, 업데이트 후 예전 화면이 남지 않게 한다
 app.use(express.static(path.join(__dirname, "public"), { setHeaders: (res, file) => { if (file.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 

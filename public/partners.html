@@ -48,7 +48,13 @@ tbody tr:last-child td{border-bottom:none}
 </head>
 <body>
 <div class="wrap">
-  <header><h1>업체 관리</h1></header>
+  <header style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h1>업체 관리</h1>
+    <div style="display:flex;gap:8px;align-items:center">
+      <a href="/api/partners/backup" download><button type="button" title="업체 데이터 전체를 파일로 내려받기">백업</button></a>
+      <button type="button" id="restoreBtn" title="백업 파일에서 복원">복원</button>
+      <input type="file" id="restoreFile" accept="application/json,.json" hidden>
+    </div>
+  </header>
   <div class="meta">파트너별로 <b>선금(예치금)을 충전</b>해 두고, 작업(스레드 발행·댓글 추가 등)마다 <b>금액을 차감</b>해 잔액을 관리합니다. 비용 조건·단가(요율)는 파트너마다 자유롭게 수정할 수 있습니다.</div>
   <div class="msg" id="flash"></div>
 
@@ -231,6 +237,15 @@ $("#ledger").addEventListener("click",async(e)=>{
   if(e.target.matches("[data-edel]")){if(!confirm("이 내역을 삭제할까요?"))return;try{await api("/api/partners/"+curId+"/entries/"+eid,"DELETE");await reload(curId);flash("삭제했습니다.");}catch(err){flash(err.message,"err");}}
 });
 $("#eDate").value=todayKST();$("#tDate").value=todayKST();
+// 백업 파일에서 복원
+$("#restoreBtn").addEventListener("click",()=>$("#restoreFile").click());
+$("#restoreFile").addEventListener("change",async(e)=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!confirm("현재 업체 데이터를 이 백업 파일 내용으로 덮어씁니다. 계속할까요?")){e.target.value="";return;}
+  try{const data=JSON.parse(await f.text());const r=await api("/api/partners/import","POST",data);flash(`복원 완료: 업체 ${r.partners}개`);await reload();}
+  catch(err){flash("복원 실패 — 업체 관리 백업 파일인지 확인하세요.","err");}
+  e.target.value="";
+});
 reload().catch(()=>{});
 </script>
 </body>

@@ -154,7 +154,10 @@ async function lookupCafeViews(key, art) {
     trace.keys = Object.keys(j || {});
     trace.resultKeys = Object.keys(j?.result || {});
     const n = j?.result?.article?.readCount ?? j?.result?.readCount;
-    const cRaw = j?.result?.article?.commentCount ?? j?.result?.commentCount ?? j?.result?.comments?.count ?? j?.result?.commentList?.length;
+    // 댓글 개수: 같은 글 API 응답의 comments.pageInfo.totalCount 등(카페 댓글 확인 기능과 같은 경로)
+    const cm = j?.result?.comments;
+    const cRaw = (cm?.pageInfo?.totalCount ?? cm?.pageInfo?.count) ?? (cm?.totalCount ?? cm?.commentCount)
+      ?? j?.result?.article?.commentCount ?? j?.result?.commentCount ?? (Array.isArray(cm?.items) ? cm.items.length : undefined);
     const comments = Number.isFinite(Number(cRaw)) && cRaw !== null && cRaw !== undefined ? Number(cRaw) : null;
     if (Number.isFinite(Number(n)) && n !== null && n !== undefined) return { views: Number(n), comments, trace };
     if (j?.result?.errorCode || j?.message?.error) return { views: null, reason: art ? "검색 유입으로도 열리지 않는 글(비공개)" : "가입 필요 또는 비공개 카페", trace: { ...trace, error: j.result?.errorCode || j.message.error } };

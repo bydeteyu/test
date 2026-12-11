@@ -1,0 +1,69 @@
+// 카페글 노출 알림: 모니터 CRUD + 키워드 + 일시중지 + 가져오기(Python/이 앱 형식) + 권한
+const test = require("node:test");
+const assert = require("node:assert");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+test("cafe-alert: 모니터/키워드/가져오기/권한", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cafealert-"));
+  const port = 5100 + Math.floor(Math.random() * 300);
+  const child = spawn("node", [path.join(__dirname, "..", "server.js")], { env: { ...process.env, PORT: String(port), DATA_DIR: dir, RANK_AUTO: "off", CAFE_COMMENT_AUTO: "off", CAFE_ALERT_AUTO: "off", APP_PASSWORD: "adminpass123" }, stdio: "ignore" });
+  const base = `http://127.0.0.1:${port}`;
+  const client = () => { let cookie = ""; return { call: async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(cookie ? { cookie } : {}) }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get("set-cookie"); if (sc) cookie = sc.split(";")[0]; const data = await r.json().catch(() => null); return { status: r.status, data }; } }; };
+  try {
+    for (let i = 0; i < 50; i++) { try { await fetch(base + "/healthz"); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    const anon = client(), admin = client();
+    assert.strictEqual((await anon.call("GET", "/api/cafe-alert/monitors")).status, 401); // 비로그인 차단
+    assert.strictEqual((await admin.call("POST", "/api/login", { username: "admin", password: "adminpass123" })).status, 200);
+
+    assert.strictEqual((await admin.call("POST", "/api/cafe-alert/monitors", { name: "" })).status, 400); // 이름 필수
+    const c = await admin.call("POST", "/api/cafe-alert/monitors", { name: "뷰티플한방", scheduleTime: "12:30" });
+    assert.strictEqual(c.status, 201);
+    const id = c.data.monitor.id;
+    assert.strictEqual(c.data.monitor.scheduleTime, "12:30");
+    assert.strictEqual(c.data.monitor.paused, false);
+
+    // 키워드 추가 + 일괄 + 삭제
+    await admin.call("POST", `/api/cafe-alert/monitors/${id}/keywords`, { keyword: "수원한방병원 추천" });
+    const bulk = await admin.call("POST", `/api/cafe-alert/monitors/${id}/keywords/bulk`, { keywords: "A클리닉, B한의원\nC병원" });
+    assert.deepStrictEqual(bulk.data.keywords, ["수원한방병원 추천", "A클리닉", "B한의원", "C병원"]);
+    const del = await admin.call("DELETE", `/api/cafe-alert/monitors/${id}/keywords/${encodeURIComponent("B한의원")}`);
+    assert.ok(!del.data.keywords.includes("B한의원"));
+
+    // 일시중지 토글 + 설정 변경
+    assert.strictEqual((await admin.call("PATCH", `/api/cafe-alert/monitors/${id}`, { paused: true })).data.monitor.paused, true);
+    assert.strictEqual((await admin.call("PATCH", `/api/cafe-alert/monitors/${id}`, { scheduleDay: "mon", scheduleTime: "09:00" })).data.monitor.scheduleLabel, "매주 월요일 09:00");
+
+    // 목록
+    const list = (await admin.call("GET", "/api/cafe-alert/monitors")).data.monitors;
+    assert.strictEqual(list.length, 1);
+    assert.strictEqual(list[0].keywordCount, 3);
+
+    // 가져오기: Python 내보내기(snake_case) 형식 — 배열 그대로
+    const imp = await admin.call("POST", "/api/cafe-alert/import", [
+      { id: "py1", name: "SNB한의원", slack_webhook_url: "https://hooks.slack.com/services/x", keywords: ["k1", "k2"], schedule_time: "13:30", schedule_day: "daily" },
+    ]);
+    assert.strictEqual(imp.data.added, 1);
+    assert.strictEqual(imp.data.total, 2);
+    const snb = (await admin.call("GET", "/api/cafe-alert/monitors")).data.monitors.find((m) => m.id === "py1");
+    assert.strictEqual(snb.name, "SNB한의원");
+    assert.strictEqual(snb.scheduleLabel, "매일 13:30");
+    assert.strictEqual(snb.keywordCount, 2);
+    assert.strictEqual(snb.hasOwnWebhook, true);
+    // 같은 id 재가져오기는 건너뜀
+    assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { monitors: [{ id: "py1", name: "중복" }] })).data.added, 0);
+    assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { nope: 1 })).status, 400);
+
+    // 백업 다운로드
+    const bk = await fetch(base + "/api/cafe-alert/backup", { headers: { cookie: "" } });
+    // (쿠키 없이는 401이어야 함)
+    assert.strictEqual(bk.status, 401);
+
+    // 삭제
+    assert.strictEqual((await admin.call("DELETE", `/api/cafe-alert/monitors/${id}`)).status, 200);
+    assert.strictEqual((await admin.call("GET", "/api/cafe-alert/monitors")).data.monitors.length, 1);
+    assert.strictEqual((await admin.call("GET", `/api/cafe-alert/monitors/${id}/keywords`)).status, 404);
+  } finally { child.kill(); }
+});

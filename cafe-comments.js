@@ -6,7 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { normalize, resolveShortUrl, resolveClubId, UA, fetchKeyword, findTarget, ensureMatchKey, locatePost, today } = require("./rank-tracker/core");
 
-const AUTO_HOUR = Number(process.env.CAFE_COMMENT_HOUR || 11); // KST, 기본 오전 11시
+const AUTO_HOUR = Number(process.env.CAFE_COMMENT_HOUR || 11); // KST, 기본 오전 11시 (카페7 · 스레드9 · 댓글11로 분리)
 
 const squash = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
 

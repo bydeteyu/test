@@ -8,7 +8,7 @@ const { normalize, fetchCafeViews, locatePost, resolveShortUrl, ensureMatchKey, 
 
 const MAX_RANK = Number(process.env.RANK_MAX || 30);
 const DELAY_MS = Number(process.env.RANK_DELAY_MS || 3000);
-const AUTO_HOUR = Number(process.env.RANK_AUTO_HOUR || 9); // KST
+const AUTO_HOUR = Number(process.env.RANK_AUTO_HOUR || 7); // KST, 기본 오전 7시 (세 모니터링이 겹치지 않게: 카페7 · 스레드9 · 댓글11)
 const SNAP_MAX = Number(process.env.RANK_SNAPSHOT_MAX || 30); // 키워드 검색 시 저장할 상위 개수
 const KEEP_DAYS = 120;
 

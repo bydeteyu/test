@@ -162,7 +162,9 @@ async function checkItem(it) {
   return { rank, present, error };
 }
 
-function mount(app, { dataDir } = {}) {
+function mount(app, { dataDir, schedules } = {}) {
+  if (schedules) schedules.register("cafecomment", "카페 댓글 체크", AUTO_HOUR);
+  const hourOf = () => (schedules ? schedules.getHour("cafecomment") : AUTO_HOUR);
   const requireAdmin = (req, res, next) => (req.user && req.user.role === "admin" ? next() : res.status(403).json({ error: "forbidden" }));
   const file = path.join(dataDir || ".", "cafe-comments.json");
   function load() {
@@ -283,7 +285,7 @@ function mount(app, { dataDir } = {}) {
   if (process.env.CAFE_COMMENT_AUTO !== "off") {
     setInterval(() => {
       const kst = new Date(Date.now() + 9 * 3600e3);
-      if (running || kst.getUTCHours() < AUTO_HOUR) return;
+      if (running || kst.getUTCHours() < hourOf()) return;
       const db = load();
       if (db.meta.lastAutoDate === today() || db.items.length === 0) return;
       db.meta.lastAutoDate = today();

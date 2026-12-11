@@ -122,7 +122,8 @@ body:not(.master) .master-only{display:none!important}
     </div>
     <div class="meta" id="status"></div>
     <div id="table"></div>
-    <div class="meta">매일 오전 9시(KST) 이후 서버가 등록된 모든 게시글을 자동으로 기록합니다. 체크한 게시글만 "전체조회"로 지금 바로 조회하거나 "선택 삭제"로 지울 수 있습니다. 확장 프로그램(T)은 기본적으로 공개 링크 글을 엽니다. 토큰이 만료된 연결 계정 글도 확장으로 읽으려면, 해당 글을 체크하고 "선택만 확장대상"을 누르세요(체크한 글만 확장이 열고, 나머지는 제외 — "확장대상 전체"로 되돌림). 날짜는 등록일(조회일), 조회수 증감은 직전 기록 대비입니다.</div>
+    <div id="schedControl" style="margin-bottom:8px"></div>
+    <div class="meta">매일 정한 시각(KST)에 서버가 등록된 모든 게시글을 자동으로 기록합니다. 체크한 게시글만 "전체조회"로 지금 바로 조회하거나 "선택 삭제"로 지울 수 있습니다. 확장 프로그램(T)은 기본적으로 공개 링크 글을 엽니다. 토큰이 만료된 연결 계정 글도 확장으로 읽으려면, 해당 글을 체크하고 "선택만 확장대상"을 누르세요(체크한 글만 확장이 열고, 나머지는 제외 — "확장대상 전체"로 되돌림). 날짜는 등록일(조회일), 조회수 증감은 직전 기록 대비입니다.</div>
   </section>
 
   <section class="card admin-only">
@@ -137,6 +138,7 @@ body:not(.master) .master-only{display:none!important}
 <script src="/programs.js"></script>
 <script>
 Programs.mountBar("threads");
+Programs.scheduleControl("#schedControl", "threads");
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtN = (n) => Number(n).toLocaleString();

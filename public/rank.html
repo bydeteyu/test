@@ -61,6 +61,7 @@ td.l,th.l{text-align:left}
 tbody tr:last-child td{border-bottom:none}
 .hit{background:var(--good-soft);color:var(--good);font-weight:700}
 .miss{background:var(--bad-soft);color:var(--bad)}
+.out{background:var(--dup-soft);color:var(--dup-ink);font-weight:700} /* 조회수 확인 불가(OUT): 연한 파란색 */
 .na{color:var(--ink-soft)}
 .meta{font-size:.78rem;color:var(--ink-soft)}
 .sub{color:var(--ink-soft);font-size:.76rem}
@@ -246,8 +247,11 @@ function cell(rec, prevViews, prevComments) {
   }
   // 댓글 개수(어제 대비 증감). 조회수를 못 얻은 날은 표시하지 않는다.
   if (rec.comments != null) v += `<div class="sub">댓글 ${Number(rec.comments).toLocaleString()}${delta(prevComments != null ? rec.comments - prevComments : null)}</div>`;
-  if (rec.status === "hit" && rec.rank == null) return `<td class="hit">노출${v}</td>`;
-  return rec.status === "hit" ? `<td class="hit">${rec.rank}위${v}</td>` : `<td class="miss">${$("#maxRank").textContent}위 밖${v}</td>`;
+  // 조회수를 못 얻은(OUT·확인 불가) 칸은 순위 색(녹/빨) 대신 연한 파란색으로 표시한다.
+  const viewsOut = rec.views == null && !!rec.viewsNote;
+  const label = rec.status === "hit" ? (rec.rank == null ? "노출" : `${rec.rank}위`) : `${$("#maxRank").textContent}위 밖`;
+  const cls = viewsOut ? "out" : (rec.status === "hit" ? "hit" : "miss");
+  return `<td class="${cls}">${label}${v}</td>`;
 }
 // 해당 날짜(미포함) 이전의 마지막 숫자 값 (조회수/댓글)
 function prevVal(item, ckey, beforeDate, field) {

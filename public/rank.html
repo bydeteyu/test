@@ -189,7 +189,8 @@ tr.fav>td{background:var(--warn-soft)}
     </div>
     <div class="meta" id="status"></div>
     <div id="table"></div>
-    <div class="meta">검색 범위는 각 채널 <span id="maxRank">30</span>위까지입니다. 항목 앞 체크박스로 고른 뒤 <b>전체조회</b>(그 항목만 조회, 미선택 시 전체) 또는 <b>선택 삭제</b>로 지울 수 있습니다. 날짜는 등록일(조회일). 매일 오전 9시(KST) 이후 서버가 자동으로 확인합니다. 조회가 막히면 <b>-</b>로 표시됩니다.</div>
+    <div class="meta">검색 범위는 각 채널 <span id="maxRank">30</span>위까지입니다. 항목 앞 체크박스로 고른 뒤 <b>전체조회</b>(그 항목만 조회, 미선택 시 전체) 또는 <b>선택 삭제</b>로 지울 수 있습니다. 날짜는 등록일(조회일). 매일 아래에서 정한 시각(KST)에 서버가 자동으로 확인합니다. 조회가 막히면 <b>-</b>로 표시됩니다.</div>
+    <div id="schedControl" class="admin-only" style="margin-top:4px"></div>
   </section>
 </div>
 <section class="wrap admin-only" style="margin-top:20px">
@@ -205,6 +206,7 @@ tr.fav>td{background:var(--warn-soft)}
 <script src="/programs.js"></script>
 <script>
 Programs.mountBar("rank");
+Programs.scheduleControl("#schedControl", "rank");
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const api = async (url, opt) => {

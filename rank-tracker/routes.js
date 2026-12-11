@@ -8,7 +8,7 @@ const { normalize, fetchCafeViews, locatePost, resolveShortUrl, ensureMatchKey, 
 
 const MAX_RANK = Number(process.env.RANK_MAX || 30);
 const DELAY_MS = Number(process.env.RANK_DELAY_MS || 3000);
-const AUTO_HOUR = Number(process.env.RANK_AUTO_HOUR || 9); // KST
+const AUTO_HOUR = Number(process.env.RANK_AUTO_HOUR || 7); // KST, 기본 오전 7시 (스케줄 UI의 초기 기본값)
 const SNAP_MAX = Number(process.env.RANK_SNAPSHOT_MAX || 30); // 키워드 검색 시 저장할 상위 개수
 const KEEP_DAYS = 120;
 
@@ -35,7 +35,9 @@ function itemLink(it, db) {
   return null;
 }
 
-function mount(app, dataDir) {
+function mount(app, dataDir, schedules) {
+  if (schedules) schedules.register("rank", "순위 체크 (카페)", AUTO_HOUR); // 기본 시각으로 등록
+  const hourOf = () => (schedules ? schedules.getHour("rank") : AUTO_HOUR); // 설정된 시각을 매번 읽는다
   const file = path.join(dataDir, "rank.json");
   let running = false;
 
@@ -350,7 +352,7 @@ function mount(app, dataDir) {
   if (process.env.RANK_AUTO !== "off") {
     setInterval(() => {
       const kst = new Date(Date.now() + 9 * 3600e3);
-      if (running || kst.getUTCHours() < AUTO_HOUR) return;
+      if (running || kst.getUTCHours() < hourOf()) return;
       const db = load();
       if (db.meta.lastAutoDate === today() || (db.items.length === 0 && !Object.keys(db.snapshots || {}).length)) return;
       db.meta.lastAutoDate = today();

@@ -49,7 +49,8 @@ a.plink{color:var(--accent);text-decoration:none;font-size:.82rem;white-space:no
       <input type="file" id="restoreFile" accept="application/json,.json" hidden>
     </div>
   </header>
-  <div class="meta">등록한 카페 글에 <b>지정한 작성자의 댓글이 유지되고 있는지</b> 매일 오전 11시(KST)에 확인합니다. 함께 <b>카페 검색 순위</b>(검색어로 카페 탭 검색, 1~30위, 범위 밖이면 "30위 밖")도 기록합니다. 검색어·제목으로 글을 찾고 등록한 주소로 확인합니다.</div>
+  <div class="meta">등록한 카페 글에 <b>지정한 작성자의 댓글이 유지되고 있는지</b> 매일 정한 시각(KST)에 확인합니다. 함께 <b>카페 검색 순위</b>(검색어로 카페 탭 검색, 1~30위, 범위 밖이면 "30위 밖")도 기록합니다. 검색어·제목으로 글을 찾고 등록한 주소로 확인합니다.</div>
+  <div id="schedControl" style="margin-top:4px"></div>
 
   <div class="msg" id="flash"></div>
 
@@ -80,6 +81,7 @@ a.plink{color:var(--accent);text-decoration:none;font-size:.82rem;white-space:no
 <script src="/programs.js"></script>
 <script>
 Programs.mountBar("cafecomment");
+Programs.scheduleControl("#schedControl", "cafecomment");
 const $=(s)=>document.querySelector(s);
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const api=async(url,method="GET",body)=>{const r=await fetch(url,{method,headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});if(r.status===401){location.href="/login.html";throw new Error("login");}const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.message||"요청에 실패했습니다."),{status:r.status});return d;};

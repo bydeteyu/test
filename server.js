@@ -548,11 +548,14 @@ app.delete("/api/suggestions/:id", (req, res) => {
   res.json({ ok: true });
 });
 
+// 모니터링 자동 실행 시각(공유 스케줄) — 각 프로그램이 register 하고 중복 시각을 막는다
+const schedules = require("./schedules").mount(app, { dataDir: DATA_DIR });
+
 // 순위 체크(통합검색/카페 탭) — 카페 모니터링과 별개 모듈
-require("./rank-tracker/routes").mount(app, DATA_DIR);
-app.locals.threads = require("./threads").mount(app, { dataDir: DATA_DIR });
+require("./rank-tracker/routes").mount(app, DATA_DIR, schedules);
+app.locals.threads = require("./threads").mount(app, { dataDir: DATA_DIR, schedules });
 require("./experiments").mount(app, { dataDir: DATA_DIR });
-app.locals.cafeComments = require("./cafe-comments").mount(app, { dataDir: DATA_DIR });
+app.locals.cafeComments = require("./cafe-comments").mount(app, { dataDir: DATA_DIR, schedules });
 app.locals.partners = require("./partners").mount(app, { dataDir: DATA_DIR });
 app.locals.finance = require("./finance").mount(app, { dataDir: DATA_DIR, auth });
 

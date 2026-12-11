@@ -69,5 +69,46 @@
     }
   }
 
-  window.Programs = { list: PROGRAMS, visible, getMe, mountBar, esc };
+  // 모니터링 자동 실행 시각 선택 컨트롤. 다른 프로그램이 쓰는 시각은 비활성(선택 불가)으로 표시해 중복을 막는다.
+  // selector: 컨트롤을 넣을 요소, programId: 이 화면의 프로그램 id (서버 register id 와 같아야 함)
+  async function scheduleControl(selector, programId) {
+    const host = document.querySelector(selector);
+    if (!host) return;
+    const me = await getMe();
+    if (me && me.role === "viewer") return; // 회원에게는 숨김(관리 설정)
+    let data;
+    try { data = await fetch("/api/schedules").then((r) => (r.ok ? r.json() : null)); } catch { data = null; }
+    if (!data || !Array.isArray(data.programs)) return;
+    if (!host.querySelector("style[data-sched]")) {
+      const st = document.createElement("style");
+      st.setAttribute("data-sched", "1");
+      st.textContent = ".sched-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.85rem}.sched-ctl select{padding:6px 8px;border-radius:7px}.sched-ctl .sched-msg{color:#03A94D;font-weight:600}.sched-ctl .sched-note{flex-basis:100%;color:#6A6F85;font-size:.78rem}";
+      host.appendChild(st);
+    }
+    const render = () => {
+      const used = {}; let myHour = null, myLabel = programId;
+      for (const p of data.programs) {
+        if (p.id === programId) { myHour = p.hour; myLabel = p.label; }
+        else if (p.hour != null) used[p.hour] = p.label;
+      }
+      const opts = Array.from({ length: 24 }, (_, h) => {
+        const taken = used[h];
+        const t = `${String(h).padStart(2, "0")}시${taken ? ` · ${taken} 사용 중` : ""}`;
+        return `<option value="${h}"${h === myHour ? " selected" : ""}${taken ? " disabled" : ""}>${esc(t)}</option>`;
+      }).join("");
+      host.innerHTML = `<div class="sched-ctl">⏰ <b>${esc(myLabel)}</b> 자동 확인 시각(KST): <select id="schedSel">${opts}</select><span class="sched-msg" id="schedMsg"></span><div class="sched-note">한 시각은 한 프로그램만 쓸 수 있어 모니터링이 겹치지 않습니다.</div></div>`;
+      host.querySelector("#schedSel").addEventListener("change", async (e) => {
+        const hour = Number(e.target.value);
+        try {
+          const r = await fetch("/api/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: programId, hour }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.message || "변경에 실패했습니다.");
+          data = j; render(); const m = host.querySelector("#schedMsg"); if (m) m.textContent = "✓ 저장됨";
+        } catch (err) { const m = host.querySelector("#schedMsg"); if (m) { m.style.color = "#AE4430"; m.textContent = err.message; } }
+      });
+    };
+    render();
+  }
+
+  window.Programs = { list: PROGRAMS, visible, getMe, mountBar, esc, scheduleControl };
 })();

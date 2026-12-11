@@ -11,7 +11,7 @@ const GRAPH = process.env.THREADS_GRAPH_BASE || "https://graph.threads.net"; // 
 const AUTH_BASE = process.env.THREADS_AUTH_BASE || "https://threads.net";
 const SCOPES = "threads_basic,threads_manage_insights";
 const METRICS = ["views", "likes", "replies", "reposts", "quotes", "shares"];
-const AUTO_HOUR = Number(process.env.RANK_AUTO_HOUR || 9); // 순위 체크와 같은 시각(KST)
+const AUTO_HOUR = Number(process.env.THREADS_AUTO_HOUR || 9); // KST, 기본 오전 9시 (스케줄 UI의 초기 기본값)
 const KEEP_DAYS = 400;
 // 공개 게시글 페이지 읽기: 허용 호스트(서버가 임의 주소를 열지 못하게 제한). 테스트에서만 THREADS_WEB_ALLOW 로 추가한다.
 const WEB_HOSTS = ["threads.com", "www.threads.com", "threads.net", "www.threads.net", ...String(process.env.THREADS_WEB_ALLOW || "").split(",").filter(Boolean)];
@@ -166,7 +166,9 @@ async function resolveShare(url) {
   } catch { return url; }
 }
 
-function mount(app, { dataDir }) {
+function mount(app, { dataDir, schedules }) {
+  if (schedules) schedules.register("threads", "순위 체크 (Threads)", AUTO_HOUR);
+  const hourOf = () => (schedules ? schedules.getHour("threads") : AUTO_HOUR);
   const file = path.join(dataDir, "threads.json");
   const load = () => {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -590,7 +592,7 @@ function mount(app, { dataDir }) {
     setInterval(async () => {
       try {
         const kst = new Date(Date.now() + 9 * 3600e3);
-        if (running || kst.getUTCHours() < AUTO_HOUR) return;
+        if (running || kst.getUTCHours() < hourOf()) return;
         const db = load();
         if (db.meta.lastAutoDate === today() || !db.posts.length) return;
         db.meta.lastAutoDate = today();

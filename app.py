@@ -11,6 +11,7 @@
 
 import os
 import csv
+import json
 import re
 import uuid
 import threading
@@ -474,6 +475,16 @@ def _get_monitor_or_404(monitor_id):
     if not m:
         abort(404)
     return m
+
+@app.route("/api/monitors/export")
+def api_monitors_export():
+    # 모든 모니터를 키워드·슬랙 웹훅·실행 시각 포함 '전체'로 내려받는다.
+    # work2naeil(Node) '카페글 노출 알림'으로 이전할 때 사용한다(1회용). 이전 후 이 서버는 삭제 권장.
+    body = json.dumps({"version": 1, "monitors": monitor_store.list_monitors()}, ensure_ascii=False, indent=2)
+    resp = make_response(body)
+    resp.headers["Content-Type"] = "application/json; charset=utf-8"
+    resp.headers["Content-Disposition"] = 'attachment; filename="cafe-alert-export.json"'
+    return resp
 
 @app.route("/api/monitors", methods=["GET", "POST"])
 def api_monitors():

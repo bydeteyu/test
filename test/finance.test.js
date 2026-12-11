@@ -136,6 +136,17 @@ test("마스터 전용 입출금 + admin 은 마스터 수정/삭제 불가", as
     assert.ok(!rm.data.counterparties.includes("A사"));
     assert.ok((await master.call("GET", "/api/finance?month=2026-11")).data.entries.some((e) => e.counterparty === "A사")); // 제거해도 내역은 유지
 
+    // 분류·거래처 이름 수정(PATCH): 목록 + 기록된 내역을 함께 변경
+    assert.strictEqual((await admin.call("PATCH", "/api/finance/options", { kind: "counterparty", from: "병득", to: "병득님" })).status, 403); // admin 차단
+    assert.strictEqual((await master.call("PATCH", "/api/finance/options", { kind: "counterparty", from: "없는이름", to: "x" })).status, 404);
+    assert.strictEqual((await master.call("PATCH", "/api/finance/options", { kind: "counterparty", from: "병득", to: "" })).status, 400);
+    const ren = await master.call("PATCH", "/api/finance/options", { kind: "counterparty", from: "병득", to: "병득님" });
+    assert.strictEqual(ren.status, 200);
+    assert.ok(ren.data.counterparties.includes("병득님") && !ren.data.counterparties.includes("병득"));
+    assert.ok(ren.data.changed >= 2); // 병득으로 기록된 내역도 함께 변경됨
+    const afterRen = (await master.call("GET", "/api/finance")).data.entries;
+    assert.ok(afterRen.some((e) => e.counterparty === "병득님") && !afterRen.some((e) => e.counterparty === "병득"));
+
     // 영구 삭제: 삭제된 내역에서만 가능, 직전 백업 파일 + 기록이 남는다
     const x = (await master.call("POST", "/api/finance", { type: "out", amount: 777, date: "2026-11-27", category: "임시" })).data.entry;
     assert.strictEqual((await master.call("DELETE", `/api/finance/${x.id}/purge`)).status, 404); // 아직 삭제 전

@@ -176,7 +176,7 @@ function fillSelect(sel,list,keep){
 function renderOpts(){
   fillSelect($("#fCat"),opts.categories,$("#fCat").value);fillSelect($("#fCp"),opts.counterparties,$("#fCp").value);
   for(const [kind,list] of [["category",opts.categories],["counterparty",opts.counterparties]]){
-    $("#chips"+(kind==="category"?"Category":"Counterparty")).innerHTML=list.length?list.map(v=>`<span class="chip">${esc(v)}<button type="button" title="목록에서 제거" data-rmkind="${kind}" data-rmname="${esc(v)}">✕</button></span>`).join(""):'<span class="meta">등록된 항목이 없습니다.</span>';
+    $("#chips"+(kind==="category"?"Category":"Counterparty")).innerHTML=list.length?list.map(v=>`<span class="chip">${esc(v)}<button type="button" title="이름 수정" data-editkind="${kind}" data-editname="${esc(v)}">✏️</button><button type="button" title="목록에서 제거" data-rmkind="${kind}" data-rmname="${esc(v)}">✕</button></span>`).join(""):'<span class="meta">등록된 항목이 없습니다.</span>';
   }
 }
 async function loadOpts(){opts=await api("/api/finance/options");renderOpts();}
@@ -188,6 +188,8 @@ for(const sel of [$("#fCat"),$("#fCp")])sel.addEventListener("change",async()=>{
 });
 document.addEventListener("submit",async(ev)=>{const f=ev.target.closest&&ev.target.closest(".optForm");if(!f)return;ev.preventDefault();const name=f.elements.name.value.trim();if(!name)return;try{await addOpt(f.dataset.kind,name);f.reset();flash("목록에 추가했습니다.");}catch(err){flash(err.message,"err");}});
 document.addEventListener("click",async(ev)=>{const b=ev.target.closest&&ev.target.closest("[data-rmkind]");if(!b)return;if(!confirm(`"${b.dataset.rmname}" 항목을 목록에서 제거할까요? (기록된 내역은 그대로 유지됩니다)`))return;try{opts=await api(`/api/finance/options?kind=${b.dataset.rmkind}&name=${encodeURIComponent(b.dataset.rmname)}`,"DELETE");renderOpts();}catch(err){flash(err.message,"err");}});
+// 분류/거래처 이름 수정: 목록과 기록된 내역을 함께 변경
+document.addEventListener("click",async(ev)=>{const b=ev.target.closest&&ev.target.closest("[data-editkind]");if(!b)return;const kind=b.dataset.editkind,from=b.dataset.editname;const to=(prompt(`"${from}" 이름을 수정합니다.\n이 ${kind==="category"?"분류":"거래처"}로 기록된 기존 내역의 값도 함께 바뀝니다.`,from)||"").trim();if(!to||to===from)return;try{const r=await api("/api/finance/options","PATCH",{kind,from,to});opts={categories:r.categories,counterparties:r.counterparties};renderOpts();await reload();flash(`이름을 수정했습니다${r.changed?` (내역 ${r.changed}건 반영)`:""}.`);}catch(err){flash(err.message,"err");}});
 
 // ---- 엑셀식 정렬·필터 (현재 보고 있는 기간의 내역에 적용) ----
 let lastData=null;const S={key:"date",dir:"desc"};

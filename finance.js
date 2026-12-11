@@ -128,6 +128,25 @@ function mount(app, { dataDir, auth } = {}) {
     if (o[KINDS[kind]].includes(name)) { o[KINDS[kind]] = o[KINDS[kind]].filter((x) => x !== name); save(db); record(req, "option_remove", { id: `option:${kind}:${name}`, kind, name }, null); }
     res.json(o);
   });
+  // 분류·거래처 이름 수정(변경): 목록뿐 아니라 이미 기록된 내역(삭제된 것 포함)의 값도 함께 바꾼다.
+  app.patch("/api/finance/options", requireMaster, (req, res) => {
+    const b = req.body || {};
+    const kind = b.kind, max = kind === "counterparty" ? 80 : 40;
+    const from = clean(b.from, max), to = clean(b.to, max);
+    if (!KINDS[kind] || !from || !to) return res.status(400).json({ error: "invalid_input", message: "수정할 이름을 입력하세요." });
+    const db = load();
+    const o = (db.options = getOptions(db));
+    const listKey = KINDS[kind];
+    if (!o[listKey].includes(from)) return res.status(404).json({ error: "not_found", message: "목록에 없는 이름입니다." });
+    if (from === to) return res.json({ ...o, changed: 0 });
+    o[listKey] = o[listKey].map((x) => (x === from ? to : x)).filter((x, i, a) => a.indexOf(x) === i); // 이름 변경 + 중복 병합(순서 유지)
+    const field = kind === "category" ? "category" : "counterparty";
+    let changed = 0;
+    for (const e of db.entries) if ((e[field] || "") === from) { e[field] = to; changed++; } // 기록된 내역의 값도 함께 변경
+    save(db);
+    record(req, "option_rename", { id: `option:${kind}:${from}`, kind, name: from }, { id: `option:${kind}:${to}`, kind, name: to, entries: changed });
+    res.json({ ...o, changed });
+  });
 
   // 삭제(숨김)된 내역 목록 — 여기서 복구할 수 있다
   app.get("/api/finance/deleted", requireMaster, (req, res) => res.json({ entries: sorted(load().entries.filter((e) => e.deletedAt)) }));

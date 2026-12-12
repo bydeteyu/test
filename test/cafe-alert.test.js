@@ -52,6 +52,9 @@ test("cafe-alert: 모니터/키워드/가져오기/권한", async () => {
     assert.strictEqual(snb.scheduleLabel, "매일 13:30");
     assert.strictEqual(snb.keywordCount, 2);
     assert.strictEqual(snb.hasOwnWebhook, true);
+    const detail = (await admin.call("GET", "/api/cafe-alert/monitors/py1")).data; // 상세는 웹훅 값을 돌려줘야 함(칸 채우기용)
+    assert.strictEqual(detail.slackWebhookUrl, "https://hooks.slack.com/services/x");
+    assert.strictEqual(detail.keywords.length, 2);
     // 같은 id 재가져오기는 건너뜀
     assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { monitors: [{ id: "py1", name: "중복" }] })).data.added, 0);
     assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { nope: 1 })).status, 400);

@@ -157,6 +157,13 @@ function mount(app, { dataDir } = {}) {
     res.json({ ok: true });
   });
 
+  // 모니터 1개 상세(슬랙 웹훅 URL 포함 — 관리자 화면에서 값을 보고 수정할 수 있게)
+  app.get("/api/cafe-alert/monitors/:id", requireAdmin, (req, res) => {
+    const m = find(load(), req.params.id);
+    if (!m) return res.status(404).json({ error: "not_found" });
+    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], scheduleTime: m.scheduleTime || "10:00", scheduleDay: m.scheduleDay || "daily", paused: !!m.paused });
+  });
+
   // 키워드
   app.get("/api/cafe-alert/monitors/:id/keywords", requireAdmin, (req, res) => {
     const m = find(load(), req.params.id);

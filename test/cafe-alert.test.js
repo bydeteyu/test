@@ -61,7 +61,12 @@ test("cafe-alert: 모니터/키워드/가져오기/권한", async () => {
 
     // 일시중지 토글 + 설정 변경
     assert.strictEqual((await admin.call("PATCH", `/api/cafe-alert/monitors/${id}`, { paused: true })).data.monitor.paused, true);
-    assert.strictEqual((await admin.call("PATCH", `/api/cafe-alert/monitors/${id}`, { scheduleDay: "mon", scheduleTime: "09:00" })).data.monitor.scheduleLabel, "매주 월요일 09:00");
+    assert.strictEqual((await admin.call("PATCH", `/api/cafe-alert/monitors/${id}`, { scheduleDay: "mon", scheduleTime: "14:30" })).data.monitor.scheduleLabel, "매주 월요일 14:30");
+    // 실행 시각 중복 방지: 순위 체크(기본 09:00)·카페 댓글(11:00) 등 다른 프로그램이 쓰는 시각은 거부
+    assert.strictEqual((await admin.call("PATCH", `/api/cafe-alert/monitors/${id}`, { scheduleTime: "09:00" })).status, 409);
+    assert.strictEqual((await admin.call("PATCH", `/api/cafe-alert/monitors/${id}`, { scheduleTime: "11:00" })).status, 409);
+    const occ = (await admin.call("GET", `/api/cafe-alert/occupied?exclude=${id}`)).data.occupied.map((o) => o.time);
+    assert.ok(occ.includes("09:00") && occ.includes("11:00")); // 다른 프로그램 시각이 사용 중 목록에 포함
 
     // 목록
     const list = (await admin.call("GET", "/api/cafe-alert/monitors")).data.monitors;

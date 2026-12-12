@@ -149,6 +149,7 @@ async function openDetail(id) {
   $("#dDay").innerHTML = DAYS.map(([v, t]) => `<option value="${v}"${v === m.scheduleDay ? " selected" : ""}>${t}</option>`).join("");
   $("#runBtn").disabled = m.running;
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
+  if (m.running) pollRunning(); // 진행 중이면 끝날 때까지 자동 갱신
   // 저장된 슬랙 웹훅 URL을 칸에 채워 보여준다(빈 칸으로 저장해 덮어쓰는 실수 방지)
   try { const d = await api("/api/cafe-alert/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; renderKeywords(d.keywords); } catch {}
   await loadHistory(id);
@@ -192,8 +193,18 @@ $("#testSlack").addEventListener("click", async () => {
   try { await api("/api/cafe-alert/monitors/" + currentId + "/test-slack", "POST"); flash("#dMsg", "슬랙으로 테스트 메시지를 보냈습니다. 채널을 확인하세요."); }
   catch (err) { flash("#dMsg", err.message, "err"); }
 });
+let pollTimer = null;
+function pollRunning() {
+  if (pollTimer) return;
+  pollTimer = setInterval(async () => {
+    try {
+      const s = await api("/api/cafe-alert/ping");
+      if (!s.running) { clearInterval(pollTimer); pollTimer = null; await loadMonitors(); if (currentId) { await openDetail(currentId); } flash("#dMsg", "확인이 끝났습니다. 아래 실행 기록을 확인하세요."); }
+    } catch { clearInterval(pollTimer); pollTimer = null; }
+  }, 3000);
+}
 $("#runBtn").addEventListener("click", async () => {
-  try { await api("/api/cafe-alert/monitors/" + currentId + "/run", "POST"); flash("#dMsg", "확인을 시작했습니다. 잠시 후 기록·슬랙에 반영됩니다."); $("#runBtn").disabled = true; setTimeout(() => { loadMonitors(); }, 4000); }
+  try { await api("/api/cafe-alert/monitors/" + currentId + "/run", "POST"); flash("#dMsg", "확인을 시작했습니다. 키워드가 많으면 수 분 걸릴 수 있어요(자동 갱신됩니다)."); $("#runBtn").disabled = true; $("#runBtn").textContent = "확인 중…"; pollRunning(); }
   catch (err) { flash("#dMsg", err.status === 409 ? "다른 확인이 진행 중입니다. 잠시 후 다시 시도하세요." : err.message, "err"); }
 });
 $("#delBtn").addEventListener("click", async () => {

@@ -68,6 +68,10 @@ function parseCafePosts(html) {
 }
 const SEARCH_URL = (kw) => `https://search.naver.com/search.naver?query=${encodeURIComponent(kw)}`;
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MAX_ATTEMPTS = Number(process.env.CAFE_ALERT_ATTEMPTS || 3);      // 키워드당 최대 시도
+const RETRY_MS = Number(process.env.CAFE_ALERT_RETRY_MS || 8000);       // 403/429 후 재시도 대기
+const DELAY_MS = Number(process.env.CAFE_ALERT_DELAY_MS || 3000);       // 키워드 사이 지연
 const APP_BASE_URL = (process.env.APP_BASE_URL || "https://test-production-f232.up.railway.app").replace(/\/+$/, "");
 const DEFAULT_SLACK = process.env.SLACK_WEBHOOK_URL || "";
 const VALID_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -117,13 +121,19 @@ function mount(app, { dataDir, schedules } = {}) {
   }
 
   // ── 노출 확인: 키워드마다 통합검색의 카페글을 모은다 ──
+  // 네이버가 연속 요청을 403/429로 막으므로, 키워드 하나당 재시도(백오프)하고 키워드 사이엔 지연을 둔다.
   async function checkKeyword(keyword) {
-    try {
-      const posts = parseCafePosts(await fetchHtml(SEARCH_URL(keyword))); // {title, cafe, date, recent, link}
-      return { keyword, posts, error: null };
-    } catch (e) {
-      return { keyword, posts: [], error: e.message || "확인 실패" };
+    let lastErr = null;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      try { return { keyword, posts: parseCafePosts(await fetchHtml(SEARCH_URL(keyword))), error: null }; }
+      catch (e) {
+        lastErr = e.message || "확인 실패";
+        const blocked = /HTTP (403|429|5\d\d)/.test(lastErr);
+        if (attempt < MAX_ATTEMPTS && blocked) await sleep(RETRY_MS); // 차단류만 재시도
+        else if (!blocked) break; // 그 외 오류는 바로 포기
+      }
     }
+    return { keyword, posts: [], error: lastErr };
   }
 
   async function checkMonitor(monitor, { notify = true } = {}) {
@@ -131,7 +141,11 @@ function mount(app, { dataDir, schedules } = {}) {
     const results = [];
     const kws = monitor.keywords || [];
     progress = { done: 0, total: kws.length };
-    for (const kw of kws) { results.push(await checkKeyword(kw)); progress.done++; } // 순차(과도한 동시 조회 방지) + 진행률
+    for (let i = 0; i < kws.length; i++) {
+      results.push(await checkKeyword(kws[i]));
+      progress.done++;
+      if (i < kws.length - 1) await sleep(DELAY_MS); // 키워드 사이 지연(차단 방지)
+    }
     const totalHits = results.reduce((n, r) => n + (r.error ? 0 : r.posts.length), 0);
     const summary = { ranAt, keywordsChecked: (monitor.keywords || []).length, totalHits, results, notified: false, notifyError: null };
     if (notify && (monitor.keywords || []).length) {

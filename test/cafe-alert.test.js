@@ -6,6 +6,33 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+test("cafe-alert: 통합검색 파서(제목·카페명·작성일·7일이내)", () => {
+  const { parseCafePosts, isRecent } = require("../cafe-alert");
+  const html = `<html><body>
+    <div><a href="https://cafe.naver.com/koreanmania">코리안매니아</a><span>어제</span>
+      <a href="https://cafe.naver.com/koreanmania/12345">남편의 우울증</a>
+      <a href="https://cafe.naver.com/koreanmania/12345">아주 긴 본문 미리보기 텍스트입니다 어쩌구저쩌구</a></div>
+    <div><a href="https://cafe.naver.com/f-e/cafes/301/articles/999">세로토닌 후기</a>
+      <a href="https://cafe.naver.com/myomahealing">근종힐링카페</a><span>2024.11.05.</span></div>
+  </body></html>`;
+  const posts = parseCafePosts(html);
+  assert.strictEqual(posts.length, 2);
+  assert.strictEqual(posts[0].title, "남편의 우울증"); // 긴 본문이 아니라 깔끔한 제목
+  assert.strictEqual(posts[0].cafe, "코리안매니아");    // 슬러그가 아니라 표시 이름
+  assert.strictEqual(posts[0].date, "어제");
+  assert.strictEqual(posts[0].recent, true);           // 7일 이내
+  assert.strictEqual(posts[0].link, "https://cafe.naver.com/koreanmania/12345");
+  assert.strictEqual(posts[1].cafe, "근종힐링카페");
+  assert.strictEqual(posts[1].recent, false);          // 오래된 날짜
+  // isRecent 경계
+  assert.strictEqual(isRecent("3일 전"), true);
+  assert.strictEqual(isRecent("7일 전"), true);
+  assert.strictEqual(isRecent("8일 전"), false);
+  assert.strictEqual(isRecent("2주 전"), false);
+  assert.strictEqual(isRecent("방금 전"), true);
+  assert.strictEqual(isRecent(""), false);
+});
+
 test("cafe-alert: 모니터/키워드/가져오기/권한", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cafealert-"));
   const port = 5100 + Math.floor(Math.random() * 300);

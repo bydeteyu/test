@@ -6,7 +6,67 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { fetchKeyword, today } = require("./rank-tracker/core");
+const cheerio = require("cheerio");
+const { fetchHtml } = require("./rank-tracker/core");
+
+// ── 네이버 통합검색 HTML에서 카페글(제목·카페명·작성일)을 뽑는다 (원본 Python 로직 포팅) ──
+const ARTICLE_NEW = /cafe\.naver\.com\/f-e\/cafes\/(\d+)\/articles\/(\d+)/;
+const ARTICLE_OLD = /cafe\.naver\.com\/(?!f-e\/)([^/?#]+)\/(\d+)/;
+const CAFE_HOME = /cafe\.naver\.com\/(?!f-e\/)([^/?#]+)\/?(?:[?#]|$)/;
+const DATE_RE = /(\d{4}\.\s?\d{1,2}\.\s?\d{1,2}\.?|(?:방금|어제|그저께)\s*전?|\d+\s*(?:분|시간|일|주|개월|달|년)\s*전)/;
+const HIDDEN_RE = /새\s*창\s*열림|동영상\s*재생|바로가기|더보기/g;
+const DATE_FULL = new RegExp("^(?:" + DATE_RE.source + ")$");
+
+function articleKey(href) {
+  let m = ARTICLE_NEW.exec(href); if (m) return { key: `new:${m[1]}/${m[2]}`, slug: null, id: m[2] };
+  m = ARTICLE_OLD.exec(href); if (m) return { key: `old:${m[1]}/${m[2]}`, slug: m[1], id: m[2] };
+  return null;
+}
+const visibleText = ($, el) => { const c = $(el).clone(); c.find(".blind, [aria-hidden='true']").remove(); return c.text().replace(HIDDEN_RE, "").replace(/\s+/g, " ").trim(); };
+const cleanTitle = (t) => String(t || "").replace(/\s+/g, " ").trim().replace(/[.…]{2,}$/, "").trim();
+const isDateish = (t) => { const s = (t || "").trim().replace(/\.$/, ""); return !s || DATE_FULL.test(s) || /^[\d.]+$/.test(s); };
+function findCafeInfo($, el) {
+  for (const node of $(el).parents().toArray().slice(0, 7)) {
+    let found = null;
+    $(node).find("a[href]").each((_, a) => { if (found) return; const h = String($(a).attr("href") || ""); const hm = CAFE_HOME.exec(h); if (hm && !articleKey(h)) { const name = visibleText($, a); if (name) found = { name, slug: hm[1] }; } });
+    if (found) return found;
+  }
+  return { name: "", slug: "" };
+}
+function findDate($, el) {
+  for (const node of $(el).parents().toArray().slice(0, 6)) { const m = DATE_RE.exec($(node).text().replace(/\s+/g, " ")); if (m) return m[1].trim(); }
+  return "";
+}
+function isRecent(d) { // 작성일이 7일 이내면 true
+  if (!d) return false;
+  if (/방금|어제|그저께/.test(d)) return true;
+  let m;
+  if (/(\d+)\s*(분|시간)\s*전/.test(d)) return true;
+  if ((m = /(\d+)\s*일\s*전/.exec(d))) return +m[1] <= 7;
+  if ((m = /(\d+)\s*주\s*전/.exec(d))) return +m[1] <= 1;
+  if (/개월|달|년/.test(d)) return false;
+  if ((m = /(\d{4})\.\s?(\d{1,2})\.\s?(\d{1,2})/.exec(d))) { const days = (Date.now() - new Date(+m[1], +m[2] - 1, +m[3]).getTime()) / 86400000; return days >= 0 && days <= 7; }
+  return false;
+}
+function parseCafePosts(html) {
+  const $ = cheerio.load(html);
+  const best = new Map(), order = [];
+  $("a[href]").each((_, el) => {
+    const href = String($(el).attr("href") || "");
+    const ak = articleKey(href);
+    if (!ak) return;
+    const title = cleanTitle(visibleText($, el));
+    if (!title || title.length < 2) return;
+    const info = findCafeInfo($, el);
+    const slug = ak.slug || info.slug || "";
+    const link = slug && ak.id ? `https://cafe.naver.com/${slug}/${ak.id}` : (/^https?:/.test(href) ? href : "https://" + href);
+    const cand = { title, cafe: info.name || slug || "", date: findDate($, el), link };
+    if (!best.has(ak.key)) { best.set(ak.key, cand); order.push(ak.key); }
+    else { const cur = best.get(ak.key); if (isDateish(cur.title) && !isDateish(cand.title)) cur.title = cand.title; if (!cur.cafe && cand.cafe) cur.cafe = cand.cafe; if (!cur.date && cand.date) cur.date = cand.date; }
+  });
+  return order.map((k) => { const p = best.get(k); return { ...p, recent: isRecent(p.date) }; });
+}
+const SEARCH_URL = (kw) => `https://search.naver.com/search.naver?query=${encodeURIComponent(kw)}`;
 
 const APP_BASE_URL = (process.env.APP_BASE_URL || "https://test-production-f232.up.railway.app").replace(/\/+$/, "");
 const DEFAULT_SLACK = process.env.SLACK_WEBHOOK_URL || "";
@@ -26,7 +86,6 @@ function normTime(v) {
 }
 const normDay = (v) => (VALID_DAYS.includes(String(v || "").trim().toLowerCase()) || v === "daily" ? String(v).trim().toLowerCase() : "daily");
 const resolveWebhook = (url) => (String(url || "").trim() || DEFAULT_SLACK);
-const cafeOf = (key) => { const m = /cafe\.naver\.com\/(?:f-e\/cafes\/)?([^/?#]+)/.exec(String(key || "")); return m ? m[1] : ""; };
 
 function mount(app, { dataDir } = {}) {
   const requireAdmin = (req, res, next) => (req.user && req.user.role === "admin" ? next() : res.status(403).json({ error: "forbidden" }));
@@ -45,9 +104,7 @@ function mount(app, { dataDir } = {}) {
   // ── 노출 확인: 키워드마다 통합검색의 카페글을 모은다 ──
   async function checkKeyword(keyword) {
     try {
-      const fetched = await fetchKeyword(keyword, { maxRank: 20, delayMs: 800 });
-      const src = (fetched.integrated && fetched.integrated.length ? fetched.integrated : fetched.cafe) || [];
-      const posts = src.filter((p) => p.type === "cafe").map((p) => ({ rank: p.rank, title: p.title, link: "https://" + p.key, cafe: cafeOf(p.key) }));
+      const posts = parseCafePosts(await fetchHtml(SEARCH_URL(keyword))); // {title, cafe, date, recent, link}
       return { keyword, posts, error: null };
     } catch (e) {
       return { keyword, posts: [], error: e.message || "확인 실패" };
@@ -86,7 +143,7 @@ function mount(app, { dataDir } = {}) {
       if (r.error) { lines.push(`⚠️ *${r.keyword}* — 확인 실패: ${r.error}`); continue; }
       if (!r.posts.length) { lines.push(`⬜ *${r.keyword}* — 통합검색 노출 없음`); continue; }
       lines.push(`✅ *${r.keyword}* — ${r.posts.length}건 노출`);
-      for (const p of r.posts.slice(0, 5)) lines.push(`    • <${p.link}|${p.title}>${p.cafe ? ` (${p.cafe})` : ""}`);
+      for (const p of r.posts.slice(0, 5)) lines.push(`    ${p.recent ? "🔴" : "•"} <${p.link}|${p.title}>${p.cafe ? ` (${p.cafe}${p.date ? " · " + p.date : ""})` : (p.date ? ` (${p.date})` : "")}`);
       if (r.posts.length > 5) lines.push(`    …외 ${r.posts.length - 5}건 · <${monitorUrl}|전체 보러가기>`);
     }
     return lines.join("\n");
@@ -295,4 +352,4 @@ function mount(app, { dataDir } = {}) {
   return { checkMonitor, buildDigest };
 }
 
-module.exports = { mount };
+module.exports = { mount, parseCafePosts, isRecent };

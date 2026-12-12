@@ -41,6 +41,7 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
 .post .cafe{color:var(--ink-soft);font-size:.78rem}
 .readbtn{font-size:.72rem;font-weight:600;border:1px solid var(--border);background:var(--surface);color:var(--ink-soft);border-radius:5px;padding:1px 7px;cursor:pointer;margin-right:4px}
 .readbtn.on{background:var(--good);color:#fff;border-color:var(--good)}
+.pdate.hot{color:var(--bad);font-weight:700}
 </style>
 </head>
 <body>
@@ -193,7 +194,11 @@ function renderResults(run) {
     if (!r.posts.length) return `<div class="kwres"><div class="kwhead none">⬜ ${esc(r.keyword)} — 노출 없음</div></div>`;
     return `<div class="kwres"><div class="kwhead hit">✅ ${esc(r.keyword)} — ${r.posts.length}건 노출</div>`
       + r.posts.map((p) => { const rd = !!readSet[p.link];
-        return `<div class="post${rd ? " read" : ""}"><button class="readbtn${rd ? " on" : ""}" data-link="${esc(p.link)}">${rd ? "✓ 확인됨" : "확인"}</button><a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${p.cafe ? ` <span class="cafe">(${esc(p.cafe)})</span>` : ""}</div>`;
+        const meta = [];
+        if (p.cafe) meta.push(esc(p.cafe));
+        if (p.date) meta.push(`<span class="pdate${p.recent ? " hot" : ""}">${esc(p.date)}</span>`);
+        const metaHtml = meta.length ? ` <span class="cafe">(${meta.join(" · ")})</span>` : "";
+        return `<div class="post${rd ? " read" : ""}"><button class="readbtn${rd ? " on" : ""}" data-link="${esc(p.link)}">${rd ? "✓ 확인됨" : "확인"}</button><a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${metaHtml}</div>`;
       }).join("") + "</div>";
   }).join("");
 }

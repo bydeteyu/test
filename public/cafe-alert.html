@@ -33,6 +33,14 @@ table{border-collapse:collapse;width:100%;font-size:.84rem}th,td{padding:7px 9px
 .hidden,[hidden]{display:none!important}
 .actbtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--ink-soft)}
+.kwres{margin:8px 0}
+.kwhead{font-weight:700;font-size:.86rem;margin-bottom:3px}
+.kwhead.hit{color:var(--good)}.kwhead.none{color:var(--ink-soft)}.kwhead.err{color:var(--bad)}
+.post{font-size:.84rem;padding:3px 0 3px 14px;line-height:1.5}
+.post.read{opacity:.5}
+.post .cafe{color:var(--ink-soft);font-size:.78rem}
+.readbtn{font-size:.72rem;font-weight:600;border:1px solid var(--border);background:var(--surface);color:var(--ink-soft);border-radius:5px;padding:1px 7px;cursor:pointer;margin-right:4px}
+.readbtn.on{background:var(--good);color:#fff;border-color:var(--good)}
 </style>
 </head>
 <body>
@@ -95,6 +103,11 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
     </div>
 
     <div style="margin-top:16px">
+      <h3 id="resultTitle">최근 확인 결과</h3>
+      <div id="resultView"><div class="meta">아직 확인 결과가 없습니다. "지금 확인"을 눌러보세요.</div></div>
+    </div>
+
+    <div style="margin-top:16px">
       <div class="row" style="justify-content:space-between"><h3 style="margin:0">실행 기록</h3><button id="clearHist" class="danger" type="button" style="font-size:.76rem;padding:3px 8px">기록 비우기</button></div>
       <div id="histTable"></div>
     </div>
@@ -149,6 +162,7 @@ async function openDetail(id) {
   $("#dDay").innerHTML = DAYS.map(([v, t]) => `<option value="${v}"${v === m.scheduleDay ? " selected" : ""}>${t}</option>`).join("");
   $("#runBtn").disabled = m.running;
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
+  if (m.running) pollRunning(); // 진행 중이면 끝날 때까지 자동 갱신
   // 저장된 슬랙 웹훅 URL을 칸에 채워 보여준다(빈 칸으로 저장해 덮어쓰는 실수 방지)
   try { const d = await api("/api/cafe-alert/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; renderKeywords(d.keywords); } catch {}
   await loadHistory(id);
@@ -160,13 +174,38 @@ function renderKeywords(keywords) {
   $("#kwChips").innerHTML = keywords.length ? keywords.map((k) => `<span class="chip">${esc(k)}<button type="button" data-rmkw="${esc(k)}">✕</button></span>`).join("") : '<span class="meta">키워드가 없습니다.</span>';
 }
 
+let readSet = {};
 async function loadHistory(id) {
   const d = await api("/api/cafe-alert/monitors/" + id + "/history");
+  readSet = d.read || {};
+  renderResults(d.history[0]); // 최근 1회 상세 결과
   if (!d.history.length) { $("#histTable").innerHTML = '<div class="meta">실행 기록이 없습니다.</div>'; return; }
   $("#histTable").innerHTML = '<table><thead><tr><th>실행 시각</th><th>키워드</th><th>노출</th><th>슬랙</th></tr></thead><tbody>'
     + d.history.map((r) => `<tr><td>${esc(r.ranAt)}</td><td>${r.keywordsChecked}개</td><td>${r.totalHits}건</td><td>${r.notified ? "✅ 전송" : (r.notifyError ? "⚠️ " + esc(r.notifyError) : "-")}</td></tr>`).join("")
     + "</tbody></table>";
 }
+function renderResults(run) {
+  const v = $("#resultView");
+  if (!run || !Array.isArray(run.results)) { $("#resultTitle").textContent = "최근 확인 결과"; v.innerHTML = '<div class="meta">아직 확인 결과가 없습니다. "지금 확인"을 눌러보세요.</div>'; return; }
+  $("#resultTitle").textContent = `최근 확인 결과 (${esc(run.ranAt)} · 노출 ${run.totalHits}건)`;
+  v.innerHTML = run.results.map((r) => {
+    if (r.error) return `<div class="kwres"><div class="kwhead err">⚠️ ${esc(r.keyword)} — 확인 실패: ${esc(r.error)}</div></div>`;
+    if (!r.posts.length) return `<div class="kwres"><div class="kwhead none">⬜ ${esc(r.keyword)} — 노출 없음</div></div>`;
+    return `<div class="kwres"><div class="kwhead hit">✅ ${esc(r.keyword)} — ${r.posts.length}건 노출</div>`
+      + r.posts.map((p) => { const rd = !!readSet[p.link];
+        return `<div class="post${rd ? " read" : ""}"><button class="readbtn${rd ? " on" : ""}" data-link="${esc(p.link)}">${rd ? "✓ 확인됨" : "확인"}</button><a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${p.cafe ? ` <span class="cafe">(${esc(p.cafe)})</span>` : ""}</div>`;
+      }).join("") + "</div>";
+  }).join("");
+}
+$("#resultView").addEventListener("click", async (e) => {
+  const b = e.target.closest(".readbtn"); if (!b) return;
+  const link = b.dataset.link, willRead = !b.classList.contains("on");
+  try {
+    await api("/api/cafe-alert/monitors/" + currentId + "/read", "POST", { link, read: willRead });
+    b.classList.toggle("on", willRead); b.textContent = willRead ? "✓ 확인됨" : "확인"; b.closest(".post").classList.toggle("read", willRead);
+    if (willRead) readSet[link] = true; else delete readSet[link];
+  } catch (err) { alert(err.message); }
+});
 
 $("#addForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -192,8 +231,18 @@ $("#testSlack").addEventListener("click", async () => {
   try { await api("/api/cafe-alert/monitors/" + currentId + "/test-slack", "POST"); flash("#dMsg", "슬랙으로 테스트 메시지를 보냈습니다. 채널을 확인하세요."); }
   catch (err) { flash("#dMsg", err.message, "err"); }
 });
+let pollTimer = null;
+function pollRunning() {
+  if (pollTimer) return;
+  pollTimer = setInterval(async () => {
+    try {
+      const s = await api("/api/cafe-alert/ping");
+      if (!s.running) { clearInterval(pollTimer); pollTimer = null; await loadMonitors(); if (currentId) { await openDetail(currentId); } flash("#dMsg", "확인이 끝났습니다. 아래 실행 기록을 확인하세요."); }
+    } catch { clearInterval(pollTimer); pollTimer = null; }
+  }, 3000);
+}
 $("#runBtn").addEventListener("click", async () => {
-  try { await api("/api/cafe-alert/monitors/" + currentId + "/run", "POST"); flash("#dMsg", "확인을 시작했습니다. 잠시 후 기록·슬랙에 반영됩니다."); $("#runBtn").disabled = true; setTimeout(() => { loadMonitors(); }, 4000); }
+  try { await api("/api/cafe-alert/monitors/" + currentId + "/run", "POST"); flash("#dMsg", "확인을 시작했습니다. 키워드가 많으면 수 분 걸릴 수 있어요(자동 갱신됩니다)."); $("#runBtn").disabled = true; $("#runBtn").textContent = "확인 중…"; pollRunning(); }
   catch (err) { flash("#dMsg", err.status === 409 ? "다른 확인이 진행 중입니다. 잠시 후 다시 시도하세요." : err.message, "err"); }
 });
 $("#delBtn").addEventListener("click", async () => {

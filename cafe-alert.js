@@ -213,7 +213,18 @@ function mount(app, { dataDir } = {}) {
   app.get("/api/cafe-alert/monitors/:id/history", requireAdmin, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
-    res.json({ history: (db.history[req.params.id] || []).slice().reverse() });
+    res.json({ history: (db.history[req.params.id] || []).slice().reverse(), read: (db.read || {})[req.params.id] || {} });
+  });
+  // 노출 글 "확인됨" 표시(링크 단위). { link, read:true/false }
+  app.post("/api/cafe-alert/monitors/:id/read", requireAdmin, (req, res) => {
+    const db = load();
+    if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
+    const link = String((req.body || {}).link || "").trim();
+    if (!link) return res.status(400).json({ error: "invalid_input" });
+    const r = ((db.read ??= {})[req.params.id] ??= {});
+    if ((req.body || {}).read === false) delete r[link]; else r[link] = true;
+    save(db);
+    res.json({ ok: true });
   });
   app.delete("/api/cafe-alert/monitors/:id/history", requireAdmin, (req, res) => {
     const db = load();

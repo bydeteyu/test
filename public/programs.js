@@ -88,10 +88,9 @@
     }
     const render = () => {
       const used = {}; let myHour = null, myLabel = programId;
-      for (const p of data.programs) {
-        if (p.id === programId) { myHour = p.hour; myLabel = p.label; }
-        else if (p.hour != null) used[p.hour] = p.label;
-      }
+      for (const p of data.programs) { if (p.id === programId) { myHour = p.hour; myLabel = p.label; } }
+      // 다른 프로그램 + 카페 노출 알림 모니터가 쓰는 '정각(HH:00)' 시각을 비활성 처리 (분 단위 시각은 정각이 아니므로 제외)
+      for (const o of (data.occupied || [])) { if (o.id === programId) continue; const mm = /^(\d{2}):00$/.exec(o.time || ""); if (mm) used[+mm[1]] = o.label || "다른 모니터"; }
       const opts = Array.from({ length: 24 }, (_, h) => {
         const taken = used[h];
         const t = `${String(h).padStart(2, "0")}시${taken ? ` · ${taken} 사용 중` : ""}`;
@@ -104,7 +103,7 @@
           const r = await fetch("/api/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: programId, hour }) });
           const j = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(j.message || "변경에 실패했습니다.");
-          data = j; render(); const m = host.querySelector("#schedMsg"); if (m) m.textContent = "✓ 저장됨";
+          data = await fetch("/api/schedules").then((x) => x.json()); render(); const m = host.querySelector("#schedMsg"); if (m) m.textContent = "✓ 저장됨";
         } catch (err) { const m = host.querySelector("#schedMsg"); if (m) { m.style.color = "#AE4430"; m.textContent = err.message; } }
       });
     };

@@ -67,7 +67,11 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
   <section class="card">
     <h2>모니터 목록</h2>
     <div class="meta" id="monEmpty" hidden>등록된 모니터가 없습니다. 위에서 추가하세요.</div>
-    <div id="monList" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div id="monActive" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div id="pausedToggle" style="margin-top:12px;display:none">
+      <button type="button" id="pausedBtn" class="ghost" style="width:100%;text-align:left">▸ <span id="pausedCount"></span></button>
+      <div id="monPaused" hidden style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+    </div>
   </section>
 
   <section class="card" id="detail" hidden>
@@ -79,6 +83,10 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
       </div>
     </div>
     <div class="msg" id="dMsg"></div>
+    <div id="progWrap" hidden style="margin:6px 0">
+      <div style="font-size:.82rem;color:var(--ink-soft)" id="progText"></div>
+      <div style="height:8px;background:var(--surface-2);border-radius:5px;overflow:hidden;margin-top:3px"><div id="progBar" style="height:100%;width:0;background:var(--accent);transition:width .3s"></div></div>
+    </div>
 
     <div class="row" style="gap:16px;margin-top:8px;align-items:flex-end">
       <label class="fld" style="flex:1 1 320px"><b>슬랙 웹훅 URL</b>
@@ -90,7 +98,8 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
     </div>
 
     <div style="margin-top:16px">
-      <h3>감시 키워드 <span class="meta" id="kwCount"></span></h3>
+      <button type="button" id="kwToggle" class="ghost" style="font-weight:700">감시 키워드 <span id="kwCount"></span> <span id="kwArrow">▸</span></button>
+      <div id="kwBody" hidden style="margin-top:10px">
       <div class="chips" id="kwChips" style="margin-bottom:8px"></div>
       <form id="kwForm" class="row">
         <input name="keyword" placeholder="키워드 추가 (예: 수원한방병원 추천)" maxlength="100" style="flex:1 1 240px">
@@ -100,6 +109,7 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
       <div id="bulkWrap" hidden style="margin-top:8px">
         <textarea id="bulkInput" rows="3" placeholder="쉼표(,)나 줄바꿈으로 구분해 여러 키워드를 붙여넣으세요" style="width:100%"></textarea>
         <button type="button" id="bulkAdd" class="primary" style="margin-top:6px">일괄 추가</button>
+      </div>
       </div>
     </div>
 
@@ -132,23 +142,39 @@ const params = new URLSearchParams(location.search);
 let currentId = params.get("monitor") || null;
 let monitors = [];
 
-function timeOptions(sel) {
-  return Array.from({ length: 24 }, (_, h) => { const t = String(h).padStart(2, "0") + ":00"; return `<option value="${t}"${t === sel ? " selected" : ""}>${t}</option>`; }).join("")
-    + (sel && !/^\d{2}:00$/.test(sel) ? `<option value="${esc(sel)}" selected>${esc(sel)}</option>` : "");
+// 30분 단위 시각 옵션. 이미 사용 중인 시각(taken: [{time,label}])은 비활성(선택 불가).
+function timeOptions(sel, taken) {
+  const map = new Map((taken || []).map((o) => [o.time, o.label || ""]));
+  let opts = "";
+  for (let h = 0; h < 24; h++) for (const mm of ["00", "30"]) {
+    const t = `${String(h).padStart(2, "0")}:${mm}`;
+    const dis = map.has(t) && t !== sel;
+    opts += `<option value="${t}"${t === sel ? " selected" : ""}${dis ? " disabled" : ""}>${t}${dis ? ` (${esc(map.get(t) || "사용 중")})` : ""}</option>`;
+  }
+  if (sel && !/:(00|30)$/.test(sel)) opts += `<option value="${esc(sel)}" selected>${esc(sel)}</option>`; // 격자에 없는 기존 값 보존
+  return opts;
 }
 
+function monRow(m) {
+  const slack = m.slackConfigured ? `<span class="badge on">슬랙 ${m.hasOwnWebhook ? "전용" : "기본"}</span>` : `<span class="badge off">슬랙 미설정</span>`;
+  const paused = m.paused ? `<span class="badge off">⏸ 중지됨</span>` : "";
+  const last = m.lastRun ? `마지막: ${esc(m.lastRun.ranAt)} · 노출 ${m.lastRun.totalHits}건` : (m.running ? "확인 중…" : "아직 실행 안함");
+  return `<div class="mon${m.id === currentId ? " active" : ""}${m.paused ? " paused" : ""}" data-open="${m.id}">
+    <div><span class="name">${esc(m.name)}${slack}${paused}</span><div class="sub">${esc(m.scheduleLabel)} · 키워드 ${m.keywordCount}개 · ${last}</div></div>
+    <div class="actbtns"><button data-pause="${m.id}" data-paused="${m.paused}">${m.paused ? "▶ 재개" : "⏸ 중지"}</button></div></div>`;
+}
+
+let pausedExpanded = false;
 async function loadMonitors() {
   const d = await api("/api/cafe-alert/monitors");
   monitors = d.monitors;
   $("#monEmpty").hidden = monitors.length > 0;
-  $("#monList").innerHTML = monitors.map((m) => {
-    const slack = m.slackConfigured ? `<span class="badge on">슬랙 ${m.hasOwnWebhook ? "전용" : "기본"}</span>` : `<span class="badge off">슬랙 미설정</span>`;
-    const paused = m.paused ? `<span class="badge off">⏸ 중지됨</span>` : "";
-    const last = m.lastRun ? `마지막: ${esc(m.lastRun.ranAt)} · 노출 ${m.lastRun.totalHits}건` : (m.running ? "확인 중…" : "아직 실행 안함");
-    return `<div class="mon${m.id === currentId ? " active" : ""}${m.paused ? " paused" : ""}" data-open="${m.id}">
-      <div><span class="name">${esc(m.name)}${slack}${paused}</span><div class="sub">${esc(m.scheduleLabel)} · 키워드 ${m.keywordCount}개 · ${last}</div></div>
-      <div class="actbtns"><button data-pause="${m.id}" data-paused="${m.paused}">${m.paused ? "▶ 재개" : "⏸ 중지"}</button></div></div>`;
-  }).join("");
+  const active = monitors.filter((m) => !m.paused), stopped = monitors.filter((m) => m.paused);
+  $("#monActive").innerHTML = active.length ? active.map(monRow).join("") : (monitors.length ? '<div class="meta">실행 중인 모니터가 없습니다.</div>' : "");
+  $("#pausedToggle").style.display = stopped.length ? "block" : "none";
+  $("#monPaused").innerHTML = stopped.map(monRow).join("");
+  $("#monPaused").hidden = !pausedExpanded;
+  $("#pausedBtn").textContent = `${pausedExpanded ? "▾" : "▸"} 중지된 모니터 ${stopped.length}개 ${pausedExpanded ? "숨기기" : "보기"}`;
   if (currentId && !monitors.some((m) => m.id === currentId)) currentId = null;
   if (currentId) await openDetail(currentId); else $("#detail").hidden = true;
 }
@@ -159,11 +185,14 @@ async function openDetail(id) {
   if (!m) { $("#detail").hidden = true; return; }
   $("#detail").hidden = false;
   $("#dName").textContent = m.name;
-  $("#dTime").innerHTML = timeOptions(m.scheduleTime);
   $("#dDay").innerHTML = DAYS.map(([v, t]) => `<option value="${v}"${v === m.scheduleDay ? " selected" : ""}>${t}</option>`).join("");
+  let occ = [];
+  try { occ = (await api("/api/cafe-alert/occupied?exclude=" + encodeURIComponent(id))).occupied || []; } catch {}
+  $("#dTime").innerHTML = timeOptions(m.scheduleTime, occ); // 사용 중 시각은 비활성
   $("#runBtn").disabled = m.running;
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
   if (m.running) pollRunning(); // 진행 중이면 끝날 때까지 자동 갱신
+  $("#kwBody").hidden = true; $("#kwArrow").textContent = "▸"; // 키워드는 기본 접힘
   // 저장된 슬랙 웹훅 URL을 칸에 채워 보여준다(빈 칸으로 저장해 덮어쓰는 실수 방지)
   try { const d = await api("/api/cafe-alert/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; renderKeywords(d.keywords); } catch {}
   await loadHistory(id);
@@ -220,12 +249,16 @@ $("#addForm").addEventListener("submit", async (e) => {
   catch (err) { flash("#addMsg", err.message, "err"); }
 });
 
-$("#monList").addEventListener("click", async (e) => {
+async function monClick(e) {
   const pause = e.target.closest("[data-pause]");
   if (pause) { e.stopPropagation(); try { await api("/api/cafe-alert/monitors/" + pause.dataset.pause, "PATCH", { paused: pause.dataset.paused !== "true" }); await loadMonitors(); } catch (err) { alert(err.message); } return; }
   const open = e.target.closest("[data-open]");
   if (open) { history.replaceState(null, "", "/cafe-alert.html?monitor=" + open.dataset.open); await openDetail(open.dataset.open); }
-});
+}
+$("#monActive").addEventListener("click", monClick);
+$("#monPaused").addEventListener("click", monClick);
+$("#pausedBtn").addEventListener("click", () => { pausedExpanded = !pausedExpanded; const n = monitors.filter((m) => m.paused).length; $("#monPaused").hidden = !pausedExpanded; $("#pausedBtn").textContent = `${pausedExpanded ? "▾" : "▸"} 중지된 모니터 ${n}개 ${pausedExpanded ? "숨기기" : "보기"}`; });
+$("#kwToggle").addEventListener("click", () => { const h = $("#kwBody").hidden; $("#kwBody").hidden = !h; $("#kwArrow").textContent = h ? "▾" : "▸"; });
 
 $("#saveSettings").addEventListener("click", async () => {
   const body = { slackWebhookUrl: $("#dWebhook").value.trim(), scheduleTime: $("#dTime").value, scheduleDay: $("#dDay").value };
@@ -239,12 +272,22 @@ $("#testSlack").addEventListener("click", async () => {
 let pollTimer = null;
 function pollRunning() {
   if (pollTimer) return;
+  $("#progWrap").hidden = false;
   pollTimer = setInterval(async () => {
     try {
       const s = await api("/api/cafe-alert/ping");
-      if (!s.running) { clearInterval(pollTimer); pollTimer = null; await loadMonitors(); if (currentId) { await openDetail(currentId); } flash("#dMsg", "확인이 끝났습니다. 아래 실행 기록을 확인하세요."); }
-    } catch { clearInterval(pollTimer); pollTimer = null; }
-  }, 3000);
+      if (s.running) {
+        const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+        $("#progText").textContent = `${s.done} / ${s.total}개 확인 (${pct}%)`;
+        $("#progBar").style.width = pct + "%";
+      } else {
+        clearInterval(pollTimer); pollTimer = null;
+        $("#progWrap").hidden = true; $("#progBar").style.width = "0";
+        await loadMonitors(); if (currentId) { await openDetail(currentId); }
+        flash("#dMsg", "확인이 끝났습니다. 아래 결과를 확인하세요.");
+      }
+    } catch { clearInterval(pollTimer); pollTimer = null; $("#progWrap").hidden = true; }
+  }, 2000);
 }
 $("#runBtn").addEventListener("click", async () => {
   try { await api("/api/cafe-alert/monitors/" + currentId + "/run", "POST"); flash("#dMsg", "확인을 시작했습니다. 키워드가 많으면 수 분 걸릴 수 있어요(자동 갱신됩니다)."); $("#runBtn").disabled = true; $("#runBtn").textContent = "확인 중…"; pollRunning(); }

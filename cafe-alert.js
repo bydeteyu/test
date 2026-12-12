@@ -87,7 +87,7 @@ function normTime(v) {
 const normDay = (v) => (VALID_DAYS.includes(String(v || "").trim().toLowerCase()) || v === "daily" ? String(v).trim().toLowerCase() : "daily");
 const resolveWebhook = (url) => (String(url || "").trim() || DEFAULT_SLACK);
 
-function mount(app, { dataDir } = {}) {
+function mount(app, { dataDir, schedules } = {}) {
   const requireAdmin = (req, res, next) => (req.user && req.user.role === "admin" ? next() : res.status(403).json({ error: "forbidden" }));
   const file = path.join(dataDir || ".", "cafe-alert.json");
   const MAX_HISTORY = 30;
@@ -100,6 +100,21 @@ function mount(app, { dataDir } = {}) {
 
   let running = false;
   let runningId = null;
+  let progress = { done: 0, total: 0 }; // "지금 확인" 진행률
+
+  // 공유 스케줄에 이 앱의 모니터 시각을 "사용 중"으로 알려, 다른 프로그램과 시각이 겹치지 않게 한다.
+  if (schedules && schedules.setExtraTimes) schedules.setExtraTimes(() => load().monitors.map((m) => ({ id: m.id, label: m.name, time: m.scheduleTime || "10:00" })));
+  // 이미 사용 중인 실행 시각 목록(HH:MM). excludeId(수정 중 모니터)는 제외. 순위·스레드·카페댓글 + 다른 모니터 모두 포함.
+  function occupiedTimes(excludeId) {
+    if (schedules && schedules.occupied) return schedules.occupied(excludeId);
+    return load().monitors.filter((m) => m.id !== excludeId).map((m) => ({ id: m.id, label: m.name, time: m.scheduleTime || "10:00" }));
+  }
+  const isTaken = (time, excludeId) => occupiedTimes(excludeId).some((o) => o.time === time);
+  // 겹치지 않는 첫 30분 슬롯(없으면 "10:00")
+  function firstFreeTime() {
+    for (let h = 7; h < 24; h++) for (const mm of ["00", "30"]) { const t = `${String(h).padStart(2, "0")}:${mm}`; if (!isTaken(t, null)) return t; }
+    return "10:00";
+  }
 
   // ── 노출 확인: 키워드마다 통합검색의 카페글을 모은다 ──
   async function checkKeyword(keyword) {
@@ -114,7 +129,9 @@ function mount(app, { dataDir } = {}) {
   async function checkMonitor(monitor, { notify = true } = {}) {
     const ranAt = kst().toISOString().slice(0, 16).replace("T", " ") + " KST";
     const results = [];
-    for (const kw of monitor.keywords || []) results.push(await checkKeyword(kw)); // 순차(과도한 동시 조회 방지)
+    const kws = monitor.keywords || [];
+    progress = { done: 0, total: kws.length };
+    for (const kw of kws) { results.push(await checkKeyword(kw)); progress.done++; } // 순차(과도한 동시 조회 방지) + 진행률
     const totalHits = results.reduce((n, r) => n + (r.error ? 0 : r.posts.length), 0);
     const summary = { ranAt, keywordsChecked: (monitor.keywords || []).length, totalHits, results, notified: false, notifyError: null };
     if (notify && (monitor.keywords || []).length) {
@@ -188,7 +205,10 @@ function mount(app, { dataDir } = {}) {
     const name = clean(b.name, 80);
     if (!name) return res.status(400).json({ error: "invalid_input", message: "모니터 이름을 입력하세요." });
     const db = load();
-    const m = { id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), name, slackWebhookUrl: clean(b.slackWebhookUrl, 300), keywords: [], scheduleTime: normTime(b.scheduleTime), scheduleDay: normDay(b.scheduleDay), paused: false, createdAt: new Date().toISOString() };
+    // 실행 시각은 지정값(겹치면 거부)이거나, 없으면 겹치지 않는 첫 슬롯을 자동 배정
+    let scheduleTime = b.scheduleTime !== undefined ? normTime(b.scheduleTime) : firstFreeTime();
+    if (b.scheduleTime !== undefined && isTaken(scheduleTime, null)) return res.status(409).json({ error: "conflict", message: `${scheduleTime}는 이미 다른 프로그램/모니터가 사용 중입니다. 다른 시각을 선택하세요.` });
+    const m = { id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), name, slackWebhookUrl: clean(b.slackWebhookUrl, 300), keywords: [], scheduleTime, scheduleDay: normDay(b.scheduleDay), paused: false, createdAt: new Date().toISOString() };
     db.monitors.push(m);
     save(db);
     res.status(201).json({ monitor: pub(m, db) });
@@ -200,7 +220,7 @@ function mount(app, { dataDir } = {}) {
     const b = req.body || {};
     if (typeof b.name === "string" && b.name.trim()) m.name = clean(b.name, 80);
     if (typeof b.slackWebhookUrl === "string") m.slackWebhookUrl = clean(b.slackWebhookUrl, 300);
-    if (b.scheduleTime !== undefined) m.scheduleTime = normTime(b.scheduleTime);
+    if (b.scheduleTime !== undefined) { const t = normTime(b.scheduleTime); if (t !== m.scheduleTime && isTaken(t, m.id)) return res.status(409).json({ error: "conflict", message: `${t}는 이미 다른 프로그램/모니터가 사용 중입니다. 다른 시각을 선택하세요.` }); m.scheduleTime = t; }
     if (b.scheduleDay !== undefined) m.scheduleDay = normDay(b.scheduleDay);
     if (typeof b.paused === "boolean") m.paused = b.paused;
     save(db);
@@ -331,7 +351,9 @@ function mount(app, { dataDir } = {}) {
     res.json({ ok: true, added, total: db.monitors.length });
   });
 
-  app.get("/api/cafe-alert/ping", requireAdmin, (req, res) => res.json({ running })); // 상태 폴링용
+  app.get("/api/cafe-alert/ping", requireAdmin, (req, res) => res.json({ running, runningId, done: progress.done, total: progress.total })); // 상태·진행률 폴링용
+  // 이미 사용 중인 실행 시각(시각 선택 드롭다운에서 비활성 처리용). ?exclude=<수정 중 모니터 id>
+  app.get("/api/cafe-alert/occupied", requireAdmin, (req, res) => res.json({ occupied: occupiedTimes(req.query.exclude || null) }));
 
   // ── 모니터별 스케줄: 매 분 확인해 "자기 시각 이후, 오늘 아직 안 돈" 모니터를 1개씩 실행 ──
   if (process.env.CAFE_ALERT_AUTO !== "off") {

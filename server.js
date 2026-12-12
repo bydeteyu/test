@@ -556,7 +556,7 @@ require("./rank-tracker/routes").mount(app, DATA_DIR, schedules);
 app.locals.threads = require("./threads").mount(app, { dataDir: DATA_DIR, schedules });
 require("./experiments").mount(app, { dataDir: DATA_DIR });
 app.locals.cafeComments = require("./cafe-comments").mount(app, { dataDir: DATA_DIR, schedules });
-app.locals.cafeAlert = require("./cafe-alert").mount(app, { dataDir: DATA_DIR });
+app.locals.cafeAlert = require("./cafe-alert").mount(app, { dataDir: DATA_DIR, schedules });
 app.locals.partners = require("./partners").mount(app, { dataDir: DATA_DIR });
 app.locals.finance = require("./finance").mount(app, { dataDir: DATA_DIR, auth });
 

@@ -106,5 +106,15 @@ test("cafe-alert: 모니터/키워드/가져오기/권한", async () => {
     assert.strictEqual((await admin.call("DELETE", `/api/cafe-alert/monitors/${id}`)).status, 200);
     assert.strictEqual((await admin.call("GET", "/api/cafe-alert/monitors")).data.monitors.length, 1);
     assert.strictEqual((await admin.call("GET", `/api/cafe-alert/monitors/${id}/keywords`)).status, 404);
+
+    // 중지된 모니터 시각은 사용 중에서 제외 + 재개 시 겹치면 자동 재배정
+    const A = (await admin.call("POST", "/api/cafe-alert/monitors", { name: "A", scheduleTime: "08:00" })).data.monitor;
+    await admin.call("PATCH", `/api/cafe-alert/monitors/${A.id}`, { paused: true }); // A 중지 → 08:00 비워짐
+    assert.ok(!(await admin.call("GET", "/api/cafe-alert/occupied")).data.occupied.map((o) => o.time).includes("08:00"));
+    const B = (await admin.call("POST", "/api/cafe-alert/monitors", { name: "B", scheduleTime: "08:00" })).data.monitor; // A가 중지라 08:00 사용 가능
+    assert.strictEqual(B.scheduleTime, "08:00");
+    const resumed = (await admin.call("PATCH", `/api/cafe-alert/monitors/${A.id}`, { paused: false })).data.monitor; // A 재개 → 08:00 겹침 → 재배정
+    assert.strictEqual(resumed.paused, false);
+    assert.notStrictEqual(resumed.scheduleTime, "08:00");
   } finally { child.kill(); }
 });

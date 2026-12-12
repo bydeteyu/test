@@ -149,8 +149,8 @@ async function openDetail(id) {
   $("#dDay").innerHTML = DAYS.map(([v, t]) => `<option value="${v}"${v === m.scheduleDay ? " selected" : ""}>${t}</option>`).join("");
   $("#runBtn").disabled = m.running;
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
-  // 웹훅 URL은 목록 API에 값이 없으므로 keywords API와 별도로 불러온다(여기선 비워두고 저장 시 입력)
-  try { const kd = await api("/api/cafe-alert/monitors/" + id + "/keywords"); renderKeywords(kd.keywords); } catch {}
+  // 저장된 슬랙 웹훅 URL을 칸에 채워 보여준다(빈 칸으로 저장해 덮어쓰는 실수 방지)
+  try { const d = await api("/api/cafe-alert/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; renderKeywords(d.keywords); } catch {}
   await loadHistory(id);
   document.querySelectorAll(".mon").forEach((el) => el.classList.toggle("active", el.dataset.open === id));
 }

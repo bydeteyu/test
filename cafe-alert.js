@@ -106,12 +106,12 @@ function mount(app, { dataDir, schedules } = {}) {
   let runningId = null;
   let progress = { done: 0, total: 0 }; // "지금 확인" 진행률
 
-  // 공유 스케줄에 이 앱의 모니터 시각을 "사용 중"으로 알려, 다른 프로그램과 시각이 겹치지 않게 한다.
-  if (schedules && schedules.setExtraTimes) schedules.setExtraTimes(() => load().monitors.map((m) => ({ id: m.id, label: m.name, time: m.scheduleTime || "10:00" })));
-  // 이미 사용 중인 실행 시각 목록(HH:MM). excludeId(수정 중 모니터)는 제외. 순위·스레드·카페댓글 + 다른 모니터 모두 포함.
+  // 공유 스케줄에 이 앱의 모니터 시각을 "사용 중"으로 알린다. 중지된 모니터는 실제로 안 돌므로 제외(그 시간대는 재사용 가능).
+  if (schedules && schedules.setExtraTimes) schedules.setExtraTimes(() => load().monitors.filter((m) => !m.paused).map((m) => ({ id: m.id, label: m.name, time: m.scheduleTime || "10:00" })));
+  // 이미 사용 중인 실행 시각 목록(HH:MM). excludeId(수정 중 모니터)는 제외. 순위·스레드·카페댓글 + 실행 중 모니터만 포함(중지는 제외).
   function occupiedTimes(excludeId) {
     if (schedules && schedules.occupied) return schedules.occupied(excludeId);
-    return load().monitors.filter((m) => m.id !== excludeId).map((m) => ({ id: m.id, label: m.name, time: m.scheduleTime || "10:00" }));
+    return load().monitors.filter((m) => m.id !== excludeId && !m.paused).map((m) => ({ id: m.id, label: m.name, time: m.scheduleTime || "10:00" }));
   }
   const isTaken = (time, excludeId) => occupiedTimes(excludeId).some((o) => o.time === time);
   // 겹치지 않는 첫 30분 슬롯(없으면 "10:00")
@@ -236,7 +236,11 @@ function mount(app, { dataDir, schedules } = {}) {
     if (typeof b.slackWebhookUrl === "string") m.slackWebhookUrl = clean(b.slackWebhookUrl, 300);
     if (b.scheduleTime !== undefined) { const t = normTime(b.scheduleTime); if (t !== m.scheduleTime && isTaken(t, m.id)) return res.status(409).json({ error: "conflict", message: `${t}는 이미 다른 프로그램/모니터가 사용 중입니다. 다른 시각을 선택하세요.` }); m.scheduleTime = t; }
     if (b.scheduleDay !== undefined) m.scheduleDay = normDay(b.scheduleDay);
-    if (typeof b.paused === "boolean") m.paused = b.paused;
+    if (typeof b.paused === "boolean") {
+      const resuming = b.paused === false && m.paused; // 중지→재개
+      m.paused = b.paused;
+      if (resuming && isTaken(m.scheduleTime, m.id)) m.scheduleTime = firstFreeTime(); // 재개 시 시각이 겹치면 빈 시간대로 자동 재배정
+    }
     save(db);
     res.json({ monitor: pub(m, db) });
   });

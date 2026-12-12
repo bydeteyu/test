@@ -41,6 +41,12 @@ test("cafe-alert: 모니터/키워드/가져오기/권한", async () => {
     assert.strictEqual(list.length, 1);
     assert.strictEqual(list[0].keywordCount, 3);
 
+    // 노출 글 "확인됨" 표시(링크 단위)
+    await admin.call("POST", `/api/cafe-alert/monitors/${id}/read`, { link: "https://cafe.naver.com/x/1" });
+    assert.strictEqual((await admin.call("GET", `/api/cafe-alert/monitors/${id}/history`)).data.read["https://cafe.naver.com/x/1"], true);
+    await admin.call("POST", `/api/cafe-alert/monitors/${id}/read`, { link: "https://cafe.naver.com/x/1", read: false });
+    assert.ok(!(await admin.call("GET", `/api/cafe-alert/monitors/${id}/history`)).data.read["https://cafe.naver.com/x/1"]);
+
     // 가져오기: Python 내보내기(snake_case) 형식 — 배열 그대로
     const imp = await admin.call("POST", "/api/cafe-alert/import", [
       { id: "py1", name: "SNB한의원", slack_webhook_url: "https://hooks.slack.com/services/x", keywords: ["k1", "k2"], schedule_time: "13:30", schedule_day: "daily" },

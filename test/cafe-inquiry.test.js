@@ -14,6 +14,17 @@ test("cafe-inquiry: 문의글 판별(질문 신호 있는 제목만)", () => {
   for (const t of ["저희 한의원 이벤트 안내drop", "오늘 진료 받고 왔습니다", "신메뉴 출시 소식"]) assert.strictEqual(isInquiry(t), false, t);
 });
 
+test("cafe-inquiry: AI 최종 통과 기준(TRUE_QUESTION & relevance>=2)", () => {
+  const { aiPassed } = require("../cafe-inquiry");
+  assert.strictEqual(aiPassed({ type: "TRUE_QUESTION", relevance: 2 }), true);
+  assert.strictEqual(aiPassed({ type: "TRUE_QUESTION", relevance: 3 }), true);
+  assert.strictEqual(aiPassed({ type: "TRUE_QUESTION", relevance: 1 }), false); // 접점 부족
+  assert.strictEqual(aiPassed({ type: "RHETORICAL_AD", relevance: 3 }), false); // 광고
+  assert.strictEqual(aiPassed({ type: "SIMPLE_VENT", relevance: 3 }), false);   // 푸념
+  assert.strictEqual(aiPassed({ error: "AI HTTP 500" }), true); // 판별 실패 시엔 놓치지 않도록 통과
+  assert.strictEqual(aiPassed(null), true);                     // AI 미사용
+});
+
 test("cafe-inquiry: 모니터/시각/키워드/답변함/권한", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cafeinq-"));
   const port = 5400 + Math.floor(Math.random() * 300);
@@ -37,6 +48,13 @@ test("cafe-inquiry: 모니터/시각/키워드/답변함/권한", async () => {
     const id = c.data.monitor.id;
     assert.deepStrictEqual(c.data.monitor.times, ["09:00", "13:00"]); // 중복·무효 제거 + 정렬
     assert.strictEqual(c.data.monitor.paused, false);
+    assert.strictEqual(c.data.monitor.useAi, true);     // 기본 사용(키 없으면 실제론 미동작)
+    assert.strictEqual(c.data.monitor.aiActive, false); // 테스트 환경엔 AI 키 없음
+
+    // AI 사용 여부 토글 + 목록 응답의 aiAvailable(키 없음→false)
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors")).data.aiAvailable, false);
+    assert.strictEqual((await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { useAi: false })).data.monitor.useAi, false);
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/" + id)).data.useAi, false);
 
     // 시각 수정(수동 지정): 여러 개
     const p = await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { times: ["08:00", "12:30", "18:00"] });

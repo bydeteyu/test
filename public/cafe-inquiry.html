@@ -90,6 +90,13 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
       <button id="saveSettings" class="primary" type="button">설정 저장</button>
       <button id="testSlack" type="button">슬랙 테스트</button>
     </div>
+    <div style="margin-top:10px">
+      <label style="display:inline-flex;gap:7px;align-items:center;font-size:.86rem;cursor:pointer">
+        <input type="checkbox" id="dUseAi" style="width:auto"> <b>AI 2차 판별 사용</b>
+        <span class="meta">— 광고·푸념을 걸러 진짜 질문만 알림(접점 2점↑)</span>
+      </label>
+      <div class="meta" id="aiStatus" style="margin-top:3px"></div>
+    </div>
 
     <div style="margin-top:14px">
       <b style="font-size:.84rem">실행 시각 <span class="meta" id="timesCount"></span></b>
@@ -148,6 +155,7 @@ let currentId = params.get("monitor") || null;
 let monitors = [];
 let curTimes = [];       // 수정 중 모니터의 실행 시각(편집용)
 let answeredSet = {};
+let aiAvailable = false;  // 서버에 AI 키가 설정돼 있는지
 
 // 30분 단위 시각 옵션(이미 추가된 시각은 제외)
 function addTimeOptions() {
@@ -171,10 +179,12 @@ function renderTimes() {
 function monRow(m) {
   const slack = m.slackConfigured ? `<span class="badge on">슬랙 ${m.hasOwnWebhook ? "전용" : "기본"}</span>` : `<span class="badge off">슬랙 미설정</span>`;
   const paused = m.paused ? `<span class="badge off">⏸ 중지됨</span>` : "";
-  const nb = m.lastRun && m.lastRun.newCount ? `<span class="badge new">새 ${m.lastRun.newCount}건</span>` : "";
-  const last = m.lastRun ? `마지막: ${esc(m.lastRun.ranAt)} · 발견 ${m.lastRun.found}건${m.lastRun.newCount ? ` (새 ${m.lastRun.newCount})` : ""}` : (m.running ? "확인 중…" : "아직 실행 안함");
+  const passed = m.lastRun && m.lastRun.aiUsed ? m.lastRun.passedCount : (m.lastRun ? m.lastRun.newCount : 0);
+  const nb = passed ? `<span class="badge new">새 ${passed}건</span>` : "";
+  const ai = m.aiActive ? '<span class="badge on">AI</span>' : "";
+  const last = m.lastRun ? `마지막: ${esc(m.lastRun.ranAt)} · 발견 ${m.lastRun.found}건${m.lastRun.aiUsed ? ` · 통과 ${m.lastRun.passedCount}` : (m.lastRun.newCount ? ` (새 ${m.lastRun.newCount})` : "")}` : (m.running ? "확인 중…" : "아직 실행 안함");
   return `<div class="mon${m.id === currentId ? " active" : ""}${m.paused ? " paused" : ""}" data-open="${m.id}">
-    <div><span class="name">${esc(m.name)}${slack}${paused}${nb}</span><div class="sub">${esc(m.scheduleLabel)} · 키워드 ${m.keywordCount}개 · ${last}</div></div>
+    <div><span class="name">${esc(m.name)}${slack}${ai}${paused}${nb}</span><div class="sub">${esc(m.scheduleLabel)} · 키워드 ${m.keywordCount}개 · ${last}</div></div>
     <div class="actbtns"><button data-pause="${m.id}" data-paused="${m.paused}">${m.paused ? "▶ 재개" : "⏸ 중지"}</button></div></div>`;
 }
 
@@ -182,6 +192,7 @@ let pausedExpanded = false;
 async function loadMonitors() {
   const d = await api("/api/cafe-inquiry/monitors");
   monitors = d.monitors;
+  aiAvailable = !!d.aiAvailable;
   $("#monEmpty").hidden = monitors.length > 0;
   const active = monitors.filter((m) => !m.paused), stopped = monitors.filter((m) => m.paused);
   $("#monActive").innerHTML = active.length ? active.map(monRow).join("") : (monitors.length ? '<div class="meta">실행 중인 모니터가 없습니다.</div>' : "");
@@ -206,7 +217,10 @@ async function openDetail(id) {
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
   if (m.running) pollRunning();
   $("#kwBody").hidden = true; $("#kwArrow").textContent = "▸";
-  try { const d = await api("/api/cafe-inquiry/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; curTimes = (d.times || []).slice(); renderTimes(); renderKeywords(d.keywords); } catch {}
+  try { const d = await api("/api/cafe-inquiry/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; curTimes = (d.times || []).slice(); renderTimes(); renderKeywords(d.keywords); $("#dUseAi").checked = d.useAi !== false; } catch {}
+  $("#aiStatus").innerHTML = aiAvailable
+    ? (m.aiActive ? '✅ AI 판별이 켜져 있습니다.' : '사용하려면 체크 후 저장하세요.')
+    : '⚠️ 서버에 AI 키(ANTHROPIC_API_KEY)가 없어 지금은 1차(패턴)만 동작합니다. 키를 설정하면 바로 켜집니다.';
   await loadHistory(id);
   document.querySelectorAll(".mon").forEach((el) => el.classList.toggle("active", el.dataset.open === id));
 }
@@ -221,16 +235,20 @@ async function loadHistory(id) {
   answeredSet = d.answered || {};
   renderResults(d.history[0]);
   if (!d.history.length) { $("#histTable").innerHTML = '<div class="meta">실행 기록이 없습니다.</div>'; return; }
-  $("#histTable").innerHTML = '<table><thead><tr><th>실행 시각</th><th>키워드</th><th>발견</th><th>새 글</th><th>슬랙</th></tr></thead><tbody>'
-    + d.history.map((r) => `<tr><td>${esc(r.ranAt)}</td><td>${r.keywordsChecked}개</td><td>${r.found}건</td><td>${r.newCount}건</td><td>${r.notified ? "✅ 전송" : (r.notifyError ? "⚠️ " + esc(r.notifyError) : "-")}</td></tr>`).join("")
+  $("#histTable").innerHTML = '<table><thead><tr><th>실행 시각</th><th>키워드</th><th>발견</th><th>새 글</th><th>AI통과</th><th>슬랙</th></tr></thead><tbody>'
+    + d.history.map((r) => `<tr><td>${esc(r.ranAt)}</td><td>${r.keywordsChecked}개</td><td>${r.found}건</td><td>${r.newCount}건</td><td>${r.aiUsed ? (r.passedCount + "건") : "-"}</td><td>${r.notified ? "✅ 전송" : (r.notifyError ? "⚠️ " + esc(r.notifyError) : "-")}</td></tr>`).join("")
     + "</tbody></table>";
 }
 function renderResults(run) {
   const v = $("#resultView");
   if (!run) { $("#resultTitle").textContent = "최근 발견한 문의글"; v.innerHTML = '<div class="meta">아직 확인 결과가 없습니다. "지금 확인"을 눌러보세요.</div>'; return; }
   const posts = run.posts || [];
-  $("#resultTitle").textContent = `발견한 문의글 ${run.found}건 (새 ${run.newCount}건 · ${esc(run.ranAt)})`;
+  const title = run.aiUsed
+    ? `발견 ${run.found}건 · 새 ${run.newCount}건 · AI통과 ${run.passedCount}건 (${esc(run.ranAt)})`
+    : `발견한 문의글 ${run.found}건 (새 ${run.newCount}건 · ${esc(run.ranAt)})`;
+  $("#resultTitle").textContent = title;
   if (!posts.length) { v.innerHTML = '<div class="meta">이번 확인에서 문의글을 찾지 못했습니다.</div>'; return; }
+  const AIV = { TRUE_QUESTION: ["✅ 질문", "on"], RHETORICAL_AD: ["🚫 광고성", "off"], SIMPLE_VENT: ["💬 푸념", "off"] };
   v.innerHTML = posts.map((p) => {
     const an = !!answeredSet[p.link];
     const meta = [];
@@ -239,7 +257,12 @@ function renderResults(run) {
     if (p.keyword) meta.push(`🔎 ${esc(p.keyword)}`);
     const metaHtml = meta.length ? ` <span class="cafe">(${meta.join(" · ")})</span>` : "";
     const nb = p.isNew ? `<span class="badge new">새 글</span> ` : "";
-    return `<div class="post${an ? " answered" : ""}"><button class="ansbtn${an ? " on" : ""}" data-link="${esc(p.link)}">${an ? "✓ 답변함" : "답변함"}</button><span>${nb}<a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${metaHtml}</span></div>`;
+    let aiHtml = "";
+    if (p.ai) {
+      if (p.ai.error) aiHtml = ` <span class="badge off">AI오류</span>`;
+      else { const v2 = AIV[p.ai.type] || ["?", "off"]; aiHtml = ` <span class="badge ${v2[1]}">${v2[0]} ${typeof p.ai.relevance === "number" ? p.ai.relevance + "/3" : ""}</span>`; }
+    }
+    return `<div class="post${an ? " answered" : ""}"><button class="ansbtn${an ? " on" : ""}" data-link="${esc(p.link)}">${an ? "✓ 답변함" : "답변함"}</button><span>${nb}<a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${metaHtml}${aiHtml}</span></div>`;
   }).join("");
 }
 $("#resultView").addEventListener("click", async (e) => {
@@ -276,7 +299,7 @@ $("#addTimeBtn").addEventListener("click", () => { const t = $("#addTime").value
 $("#timesChips").addEventListener("click", (e) => { const b = e.target.closest("[data-rmtime]"); if (!b) return; curTimes = curTimes.filter((t) => t !== b.dataset.rmtime); renderTimes(); });
 
 $("#saveSettings").addEventListener("click", async () => {
-  const body = { slackWebhookUrl: $("#dWebhook").value.trim(), times: curTimes, scheduleDay: $("#dDay").value };
+  const body = { slackWebhookUrl: $("#dWebhook").value.trim(), times: curTimes, scheduleDay: $("#dDay").value, useAi: $("#dUseAi").checked };
   try { await api("/api/cafe-inquiry/monitors/" + currentId, "PATCH", body); flash("#dMsg", "설정을 저장했습니다. (웹훅은 보안상 저장 후 목록에 표시되지 않습니다)"); await loadMonitors(); }
   catch (err) { flash("#dMsg", err.message, "err"); }
 });

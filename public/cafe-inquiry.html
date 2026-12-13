@@ -220,7 +220,7 @@ async function openDetail(id) {
   try { const d = await api("/api/cafe-inquiry/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; curTimes = (d.times || []).slice(); renderTimes(); renderKeywords(d.keywords); $("#dUseAi").checked = d.useAi !== false; } catch {}
   $("#aiStatus").innerHTML = aiAvailable
     ? (m.aiActive ? '✅ AI 판별이 켜져 있습니다.' : '사용하려면 체크 후 저장하세요.')
-    : '⚠️ 서버에 AI 키(ANTHROPIC_API_KEY)가 없어 지금은 1차(패턴)만 동작합니다. 키를 설정하면 바로 켜집니다.';
+    : '⚠️ 서버에 AI 키가 없어 지금은 1차(패턴)만 동작합니다. Railway 환경변수에 키(Anthropic 또는 젠스파크 등 OpenAI 호환)를 설정하면 바로 켜집니다.';
   await loadHistory(id);
   document.querySelectorAll(".mon").forEach((el) => el.classList.toggle("active", el.dataset.open === id));
 }

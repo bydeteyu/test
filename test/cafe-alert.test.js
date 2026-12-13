@@ -97,6 +97,17 @@ test("cafe-alert: 모니터/키워드/가져오기/권한", async () => {
     assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { monitors: [{ id: "py1", name: "중복" }] })).data.added, 0);
     assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { nope: 1 })).status, 400);
 
+    // "확인됨" 이전: 원본 Python /api/read-marks 의 {urls:[...]} 형식을 그대로 받는다
+    const rimp = await admin.call("POST", "/api/cafe-alert/import", { urls: ["https://cafe.naver.com/y/7", "https://cafe.naver.com/y/8"] });
+    assert.strictEqual(rimp.data.reads, 2);
+    assert.strictEqual((await admin.call("GET", `/api/cafe-alert/monitors/${id}/history`)).data.read["https://cafe.naver.com/y/7"], true);
+    // URL 전역 기준: 다른 모니터(py1)에서도 같은 URL이 확인됨으로 보여야 한다
+    assert.strictEqual((await admin.call("GET", "/api/cafe-alert/monitors/py1/history")).data.read["https://cafe.naver.com/y/7"], true);
+    // 이미 있는 URL 재가져오기는 0건(중복 방지)
+    assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { urls: ["https://cafe.naver.com/y/7"] })).data.reads, 0);
+    // read_marks 맵({url:{...}}) 형식도 수용
+    assert.strictEqual((await admin.call("POST", "/api/cafe-alert/import", { read_marks: { "https://cafe.naver.com/y/9": { title: "t" } } })).data.reads, 1);
+
     // 백업 다운로드
     const bk = await fetch(base + "/api/cafe-alert/backup", { headers: { cookie: "" } });
     // (쿠키 없이는 401이어야 함)

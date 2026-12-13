@@ -323,8 +323,8 @@ $("#kwChips").addEventListener("click", async (e) => {
 $("#restoreBtn").addEventListener("click", () => $("#restoreFile").click());
 $("#restoreFile").addEventListener("change", async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  if (!confirm("백업/내보내기 파일의 모니터를 가져옵니다(기존과 겹치지 않는 것만 추가). 계속할까요?")) { e.target.value = ""; return; }
-  try { const data = JSON.parse(await f.text()); const r = await api("/api/cafe-alert/import", "POST", data); alert(`가져오기 완료: ${r.added}개 추가 (전체 ${r.total}개)`); await loadMonitors(); }
+  if (!confirm("백업/내보내기 파일에서 모니터와 '확인됨' 표시를 가져옵니다(기존과 겹치지 않는 것만 추가). 계속할까요?")) { e.target.value = ""; return; }
+  try { const data = JSON.parse(await f.text()); const r = await api("/api/cafe-alert/import", "POST", data); alert(`가져오기 완료: 모니터 ${r.added}개 추가 (전체 ${r.total}개)` + (r.reads ? ` · 확인됨 ${r.reads}건 이전` : "")); await loadMonitors(); }
   catch (err) { alert("가져오기 실패 — 올바른 백업/내보내기 파일인지 확인하세요."); }
   e.target.value = "";
 });

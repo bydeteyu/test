@@ -48,6 +48,41 @@ function normTimes(v) {
 const normDay = (v) => (VALID_DAYS.includes(String(v || "").trim().toLowerCase()) || v === "daily" ? String(v).trim().toLowerCase() : "daily");
 const resolveWebhook = (url) => (String(url || "").trim() || DEFAULT_SLACK);
 
+// ── 2차 AI 의도 판별 (1차 룰 통과 + 처음 보는 글만 호출) ──
+// 제목·카페명·우리 소재를 보고 "진짜 질문글인지"를 맥락으로 판정한다. (Phase A: 본문 없이 제목 기준)
+// 키가 없거나 꺼져 있으면 호출하지 않고 1차 결과를 그대로 쓴다(무료 폴백).
+const AI_KEY = process.env.ANTHROPIC_API_KEY || "";
+const AI_MODEL = process.env.CAFE_INQUIRY_AI_MODEL || "claude-haiku-5-5"; // 분류용 최저가 모델
+const AI_ON = !!AI_KEY && process.env.CAFE_INQUIRY_AI !== "off";
+const AI_TYPES = new Set(["TRUE_QUESTION", "RHETORICAL_AD", "SIMPLE_VENT"]);
+const AI_SYSTEM = [
+  "너는 네이버 카페 글이 '실제로 도움을 구하는 질문글'인지 판별하는 분류기다.",
+  "반드시 JSON 하나만 출력한다. 형식: {\"type\":\"TRUE_QUESTION|RHETORICAL_AD|SIMPLE_VENT\",\"relevance\":0}",
+  "type 의미 — TRUE_QUESTION: 진짜 궁금해서 묻는 질문/추천 요청. RHETORICAL_AD: 질문을 가장한 홍보·바이럴·업체 글. SIMPLE_VENT: 질문이 아닌 단순 후기·푸념·일기.",
+  "relevance: 우리 소재/키워드로 자연스럽게 답변해 줄 수 있는 접점 정도 (0=전혀, 1=약간, 2=적합, 3=매우 적합).",
+].join("\n");
+
+async function aiClassify(post, topics) {
+  const user = `우리 소재/키워드: ${topics}\n\n[카페] ${post.cafe || "-"}\n[제목] ${post.title}`;
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: AI_MODEL, max_tokens: 512, system: AI_SYSTEM, messages: [{ role: "user", content: user }] }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
+  const data = await r.json();
+  const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  const m = /\{[\s\S]*\}/.exec(text);
+  if (!m) throw new Error("AI 응답 파싱 실패");
+  const j = JSON.parse(m[0]);
+  const type = AI_TYPES.has(j.type) ? j.type : "SIMPLE_VENT";
+  const relevance = Math.max(0, Math.min(3, Number(j.relevance) || 0));
+  return { type, relevance };
+}
+// 최종 통과 기준: 진짜 질문 + 접점 2점 이상. (AI 오류 시엔 놓치지 않도록 통과 처리)
+const aiPassed = (ai) => !ai || !!ai.error || (ai.type === "TRUE_QUESTION" && ai.relevance >= 2);
+
 function mount(app, { dataDir, auth } = {}) {
   // 아직 정식 서비스 전이라 마스터 계정에게만 노출(일반 관리자 포함 차단)
   const requireMaster = auth && auth.requireMaster ? auth.requireMaster : (req, res, next) => (req.user && (req.user.master || req.user.open) ? next() : res.status(403).json({ error: "forbidden", message: "마스터 계정만 접근할 수 있습니다." }));
@@ -77,13 +112,14 @@ function mount(app, { dataDir, auth } = {}) {
   let runningId = null;
   let progress = { done: 0, total: 0 };
 
-  // ── 키워드 하나 확인: 통합검색 → 카페글 파싱 → 최근(7일) + 문의글만 ──
+  // ── 키워드 하나 확인: 통합검색 → 카페글 파싱 → 문의글만(타이밍 컷 없음) ──
+  // 날짜(recent)는 떨구는 기준으로 쓰지 않고 표시용으로만 둔다. 새 글만 알림은 seen 중복제거로 처리.
   async function checkKeyword(keyword) {
     let lastErr = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const posts = parseCafePosts(await fetchHtml(SEARCH_URL(keyword)))
-          .filter((p) => p.recent && isInquiry(p.title));
+          .filter((p) => isInquiry(p.title));
         return { keyword, posts, error: null };
       } catch (e) {
         lastErr = e.message || "확인 실패";
@@ -120,16 +156,28 @@ function mount(app, { dataDir, auth } = {}) {
     const fresh = posts.filter((p) => p.isNew);
     for (const p of found) if (!db.seen[p.link]) db.seen[p.link] = nowIso; // 전부 "봤음"으로 기록
 
+    // 2차 AI 판별: 키가 있고 모니터가 켠 경우에만, 처음 보는 글에 한해 호출(비용 절감).
+    const useAi = AI_ON && monitor.useAi !== false;
+    if (useAi && fresh.length) {
+      const topics = (kws || []).slice(0, 30).join(", ");
+      for (const p of fresh) {
+        try { p.ai = await aiClassify(p, topics); }
+        catch (e) { p.ai = { error: e.message || "AI 판별 실패" }; } // 실패해도 글은 통과(놓치지 않기)
+      }
+    }
+    // 최종 통과: AI 켜짐 → 진짜 질문+접점2↑(또는 AI오류), AI 꺼짐 → 새 글 전부
+    const passed = fresh.filter((p) => (useAi ? aiPassed(p.ai) : true));
+
     const summary = {
-      ranAt, keywordsChecked: kws.length,
-      found: found.length, newCount: fresh.length,
+      ranAt, keywordsChecked: kws.length, aiUsed: useAi,
+      found: found.length, newCount: fresh.length, passedCount: passed.length,
       posts, errors, notified: false, notifyError: null,
     };
 
-    // 새로 올라온 글이 있으면 슬랙으로 보낸다(없으면 전송 생략, 웹 기록은 항상 남김)
-    if (notify && fresh.length) {
+    // 최종 통과한 새 글이 있으면 슬랙으로 보낸다(없으면 전송 생략, 웹 기록은 항상 남김)
+    if (notify && passed.length) {
       const webhook = resolveWebhook(monitor.slackWebhookUrl);
-      if (webhook) { try { await sendSlack(webhook, buildDigest(monitor, ranAt, fresh)); summary.notified = true; } catch (e) { summary.notifyError = e.message || "슬랙 전송 실패"; } }
+      if (webhook) { try { await sendSlack(webhook, buildDigest(monitor, ranAt, passed)); summary.notified = true; } catch (e) { summary.notifyError = e.message || "슬랙 전송 실패"; } }
       else summary.notifyError = "슬랙 웹훅이 설정되지 않아 전송을 건너뜀";
     }
 
@@ -141,14 +189,15 @@ function mount(app, { dataDir, auth } = {}) {
     return summary;
   }
 
-  function buildDigest(monitor, ranAt, fresh) {
+  function buildDigest(monitor, ranAt, passed) {
     const monitorUrl = `${APP_BASE_URL}/cafe-inquiry.html?monitor=${monitor.id}`;
-    const lines = [`*[${monitor.name}] 새 카페 문의글 ${fresh.length}건 (${ranAt})*`, ""];
-    for (const p of fresh.slice(0, SLACK_MAX)) {
+    const lines = [`*[${monitor.name}] 새 카페 문의글 ${passed.length}건 (${ranAt})*`, ""];
+    for (const p of passed.slice(0, SLACK_MAX)) {
+      const rel = p.ai && typeof p.ai.relevance === "number" ? ` · 접점 ${p.ai.relevance}/3` : "";
       lines.push(`🔴 <${p.link}|${p.title}>`);
-      lines.push(`     ${p.cafe ? p.cafe + " · " : ""}${p.date || ""}${p.keyword ? " · 🔎 " + p.keyword : ""}`);
+      lines.push(`     ${p.cafe ? p.cafe + " · " : ""}${p.date || ""}${p.keyword ? " · 🔎 " + p.keyword : ""}${rel}`);
     }
-    if (fresh.length > SLACK_MAX) lines.push(`…외 ${fresh.length - SLACK_MAX}건 · <${monitorUrl}|전체 보러가기>`);
+    if (passed.length > SLACK_MAX) lines.push(`…외 ${passed.length - SLACK_MAX}건 · <${monitorUrl}|전체 보러가기>`);
     return lines.join("\n");
   }
 
@@ -176,9 +225,10 @@ function mount(app, { dataDir, auth } = {}) {
       times, scheduleDay: m.scheduleDay || "daily",
       scheduleLabel: `${DAY_LABEL[m.scheduleDay || "daily"] || "매일"} ${times.join(", ")} (${times.length}회)`,
       paused: !!m.paused,
+      useAi: m.useAi !== false, aiActive: AI_ON && m.useAi !== false, // 실제 동작은 키가 있어야
       hasOwnWebhook: !!String(m.slackWebhookUrl || "").trim(),
       slackConfigured: !!resolveWebhook(m.slackWebhookUrl),
-      lastRun: last ? { ranAt: last.ranAt, found: last.found, newCount: last.newCount } : null,
+      lastRun: last ? { ranAt: last.ranAt, found: last.found, newCount: last.newCount, passedCount: last.passedCount, aiUsed: !!last.aiUsed } : null,
       running: running && runningId === m.id,
     };
   };
@@ -186,7 +236,7 @@ function mount(app, { dataDir, auth } = {}) {
   // ── API (마스터 전용) ──
   app.get("/api/cafe-inquiry/monitors", requireMaster, (req, res) => {
     const db = load();
-    res.json({ monitors: db.monitors.map((m) => pub(m, db)), running });
+    res.json({ monitors: db.monitors.map((m) => pub(m, db)), running, aiAvailable: !!AI_ON });
   });
   app.post("/api/cafe-inquiry/monitors", requireMaster, (req, res) => {
     const b = req.body || {};
@@ -197,7 +247,7 @@ function mount(app, { dataDir, auth } = {}) {
       id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), name,
       slackWebhookUrl: clean(b.slackWebhookUrl, 300), keywords: [],
       times: normTimes(b.times), scheduleDay: normDay(b.scheduleDay),
-      paused: false, createdAt: new Date().toISOString(),
+      paused: false, useAi: b.useAi !== false, createdAt: new Date().toISOString(),
     };
     db.monitors.push(m);
     save(db);
@@ -213,6 +263,7 @@ function mount(app, { dataDir, auth } = {}) {
     if (b.times !== undefined) m.times = normTimes(b.times);
     if (b.scheduleDay !== undefined) m.scheduleDay = normDay(b.scheduleDay);
     if (typeof b.paused === "boolean") m.paused = b.paused;
+    if (typeof b.useAi === "boolean") m.useAi = b.useAi;
     save(db);
     res.json({ monitor: pub(m, db) });
   });
@@ -228,7 +279,7 @@ function mount(app, { dataDir, auth } = {}) {
   app.get("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
-    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), scheduleDay: m.scheduleDay || "daily", paused: !!m.paused });
+    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), scheduleDay: m.scheduleDay || "daily", paused: !!m.paused, useAi: m.useAi !== false, aiAvailable: !!AI_ON });
   });
 
   // 키워드
@@ -339,4 +390,4 @@ function mount(app, { dataDir, auth } = {}) {
   return { checkMonitor, buildDigest };
 }
 
-module.exports = { mount, isInquiry, INQUIRY_RE };
+module.exports = { mount, isInquiry, INQUIRY_RE, aiPassed };

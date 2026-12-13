@@ -96,8 +96,16 @@ function mount(app, { dataDir, schedules } = {}) {
   const file = path.join(dataDir || ".", "cafe-alert.json");
   const MAX_HISTORY = 30;
   function load() {
-    try { if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf-8")); } catch { /* 새로 시작 */ }
-    return { monitors: [], history: {}, meta: {} };
+    let db;
+    try { if (fs.existsSync(file)) db = JSON.parse(fs.readFileSync(file, "utf-8")); } catch { /* 새로 시작 */ }
+    db = db || { monitors: [], history: {}, meta: {} };
+    // "확인됨"은 URL 전역 기준(원본 Python 앱과 동일): 같은 글이 여러 모니터/키워드에 떠도 한 번만.
+    db.readUrls = db.readUrls && typeof db.readUrls === "object" ? db.readUrls : {};
+    // 구버전(모니터별 read) 호환: 남아 있던 링크들을 전역 확인 목록으로 접는다.
+    if (db.read && typeof db.read === "object") {
+      for (const id of Object.keys(db.read)) for (const link of Object.keys(db.read[id] || {})) db.readUrls[link] = true;
+    }
+    return db;
   }
   function save(db) { fs.writeFileSync(file, JSON.stringify(db, null, 2)); }
   const find = (db, id) => db.monitors.find((m) => m.id === id);
@@ -308,16 +316,15 @@ function mount(app, { dataDir, schedules } = {}) {
   app.get("/api/cafe-alert/monitors/:id/history", requireAdmin, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
-    res.json({ history: (db.history[req.params.id] || []).slice().reverse(), read: (db.read || {})[req.params.id] || {} });
+    res.json({ history: (db.history[req.params.id] || []).slice().reverse(), read: db.readUrls });
   });
-  // 노출 글 "확인됨" 표시(링크 단위). { link, read:true/false }
+  // 노출 글 "확인됨" 표시(URL 전역 기준). { link, read:true/false }
   app.post("/api/cafe-alert/monitors/:id/read", requireAdmin, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
     const link = String((req.body || {}).link || "").trim();
     if (!link) return res.status(400).json({ error: "invalid_input" });
-    const r = ((db.read ??= {})[req.params.id] ??= {});
-    if ((req.body || {}).read === false) delete r[link]; else r[link] = true;
+    if ((req.body || {}).read === false) delete db.readUrls[link]; else db.readUrls[link] = true;
     save(db);
     res.json({ ok: true });
   });
@@ -347,11 +354,17 @@ function mount(app, { dataDir, schedules } = {}) {
     const b = req.body || {};
     // 허용 형태: {data:{monitors:[...]}} | {monitors:[...]} | [ ... ](Python /api/monitors/export)
     const arr = Array.isArray(b) ? b : Array.isArray(b.monitors) ? b.monitors : Array.isArray(b.data && b.data.monitors) ? b.data.monitors : null;
-    if (!arr) return res.status(400).json({ error: "invalid", message: "모니터 목록을 찾을 수 없습니다(백업 파일 형식 확인)." });
+    // "확인됨" URL 목록(원본 Python /api/read-marks 의 {urls:[...]}, 또는 read_marks/readUrls 맵)도 함께 받는다.
+    const d = b.data && typeof b.data === "object" ? b.data : {};
+    const readSrc = b.urls ?? b.readUrls ?? b.read_marks ?? b.read ?? d.urls ?? d.readUrls ?? d.read_marks ?? d.read ?? null;
+    const readLinks = Array.isArray(readSrc) ? readSrc : (readSrc && typeof readSrc === "object" ? Object.keys(readSrc) : []);
+    if (!arr && !readLinks.length) return res.status(400).json({ error: "invalid", message: "가져올 모니터 또는 확인 목록을 찾을 수 없습니다(백업 파일 형식 확인)." });
     const db = load();
+    let reads = 0;
+    for (const u of readLinks) { const link = String(u || "").trim(); if (link && !db.readUrls[link]) { db.readUrls[link] = true; reads++; } }
     const have = new Set(db.monitors.map((m) => m.id));
     let added = 0;
-    for (const src of arr) {
+    for (const src of (arr || [])) {
       if (!src || typeof src !== "object") continue;
       if (src.id && have.has(src.id)) continue; // 같은 id가 이미 있으면 건너뜀(중복 방지)
       const id = src.id || crypto.randomUUID().replace(/-/g, "").slice(0, 12);
@@ -366,7 +379,7 @@ function mount(app, { dataDir, schedules } = {}) {
       db.monitors.push(m); have.add(id); added++;
     }
     save(db);
-    res.json({ ok: true, added, total: db.monitors.length });
+    res.json({ ok: true, added, reads, total: db.monitors.length });
   });
 
   app.get("/api/cafe-alert/ping", requireAdmin, (req, res) => res.json({ running, runningId, done: progress.done, total: progress.total })); // 상태·진행률 폴링용

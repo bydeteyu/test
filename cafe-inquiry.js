@@ -112,14 +112,14 @@ function mount(app, { dataDir, auth } = {}) {
   let runningId = null;
   let progress = { done: 0, total: 0 };
 
-  // ── 키워드 하나 확인: 통합검색 → 카페글 파싱 → 문의글만(타이밍 컷 없음) ──
-  // 날짜(recent)는 떨구는 기준으로 쓰지 않고 표시용으로만 둔다. 새 글만 알림은 seen 중복제거로 처리.
+  // ── 키워드 하나 확인: 통합검색 → 카페글 파싱 → 최근(7일) + 문의글만 ──
+  // 7일 범위는 유지(오래된 글 제외). 골든타임 컷(120분/댓글수)은 Phase A에 본문·댓글 데이터가 없어 적용 안 함.
   async function checkKeyword(keyword) {
     let lastErr = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const posts = parseCafePosts(await fetchHtml(SEARCH_URL(keyword)))
-          .filter((p) => isInquiry(p.title));
+          .filter((p) => p.recent && isInquiry(p.title));
         return { keyword, posts, error: null };
       } catch (e) {
         lastErr = e.message || "확인 실패";

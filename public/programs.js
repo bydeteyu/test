@@ -7,7 +7,7 @@
     { id: "threads", icon: "🧵", title: "순위 체크 (Threads)", desc: "연결한 Threads 계정의 게시글 조회수·좋아요·댓글을 매일 기록하고 증감 차트로 확인합니다.", href: "/threads.html" },
     { id: "cafecomment", icon: "💬", title: "카페 댓글 체크", desc: "등록한 카페 글에 지정한 작성자의 댓글이 유지되는지, 카페 검색 순위와 함께 매일 확인합니다.", href: "/cafe-comments.html", adminOnly: true },
     { id: "cafealert", icon: "🔔", title: "카페글 노출 알림", desc: "감시 키워드로 네이버 통합검색 노출을 모니터별 시각에 확인해 슬랙으로 알립니다.", href: "/cafe-alert.html", adminOnly: true },
-    { id: "cafeinquiry", icon: "🙋", title: "카페 문의글 찾기", desc: "주제·니즈어로 네이버 카페에 새로 올라온 문의·추천 글을 찾아, 처음 보는 글만 슬랙으로 알립니다.", href: "/cafe-inquiry.html", adminOnly: true },
+    { id: "cafeinquiry", icon: "🙋", title: "카페 문의글 찾기", desc: "주제·니즈어로 네이버 카페에 새로 올라온 문의·추천 글을 찾아, 처음 보는 글만 슬랙으로 알립니다. (시범 운영 · 마스터 전용)", href: "/cafe-inquiry.html", masterOnly: true },
     { id: "partners", icon: "🤝", title: "업체 관리", desc: "파트너별 예치금(선금)을 충전하고 작업마다 차감해 잔액을 관리합니다. 요율(비용 조건·단가)은 자유롭게 수정합니다.", href: "/partners.html", adminOnly: true },
     { id: "research", icon: "🔍", title: "키워드 리서치 보드", desc: "클라이언트별 키워드 리서치·평가·채택, 카페 모니터링과 AI 키워드 확장을 관리합니다.", href: "/", adminOnly: true },
     { id: "experiments", icon: "🧪", title: "실험 노트", desc: "가설·진행·결과를 표에 간단히 적고 엑셀(CSV)로 내려받습니다.", href: "/experiments.html", adminOnly: true },

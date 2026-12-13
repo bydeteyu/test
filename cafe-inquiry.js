@@ -48,8 +48,9 @@ function normTimes(v) {
 const normDay = (v) => (VALID_DAYS.includes(String(v || "").trim().toLowerCase()) || v === "daily" ? String(v).trim().toLowerCase() : "daily");
 const resolveWebhook = (url) => (String(url || "").trim() || DEFAULT_SLACK);
 
-function mount(app, { dataDir } = {}) {
-  const requireAdmin = (req, res, next) => (req.user && req.user.role === "admin" ? next() : res.status(403).json({ error: "forbidden" }));
+function mount(app, { dataDir, auth } = {}) {
+  // 아직 정식 서비스 전이라 마스터 계정에게만 노출(일반 관리자 포함 차단)
+  const requireMaster = auth && auth.requireMaster ? auth.requireMaster : (req, res, next) => (req.user && (req.user.master || req.user.open) ? next() : res.status(403).json({ error: "forbidden", message: "마스터 계정만 접근할 수 있습니다." }));
   const file = path.join(dataDir || ".", "cafe-inquiry.json");
   const MAX_HISTORY = 20;
 
@@ -113,27 +114,20 @@ function mount(app, { dataDir } = {}) {
     // 저장 직전 재로딩(실행 중 변경 대비)
     const db = load();
     const cur = find(db, monitor.id);
-    const seeded = !!(cur && cur.seeded);
-    // 처음 보는 글만 선별
-    const fresh = found.filter((p) => !db.seen[p.link]);
     const nowIso = new Date().toISOString();
+    // 발견한 글 전체를 기록(웹 화면에 남긴다). 처음 보는 글엔 isNew 표시.
+    const posts = found.map((p) => ({ ...p, isNew: !db.seen[p.link] }));
+    const fresh = posts.filter((p) => p.isNew);
     for (const p of found) if (!db.seen[p.link]) db.seen[p.link] = nowIso; // 전부 "봤음"으로 기록
 
     const summary = {
       ranAt, keywordsChecked: kws.length,
       found: found.length, newCount: fresh.length,
-      seeded, posts: fresh, errors, notified: false, notifyError: null,
+      posts, errors, notified: false, notifyError: null,
     };
 
-    // 최초 실행은 기준선만 잡고 과거 글 폭주를 막는다(알림 생략)
-    if (!seeded) {
-      summary.baseline = true;
-      if (cur) cur.seeded = true;
-      if (notify) {
-        const webhook = resolveWebhook(monitor.slackWebhookUrl);
-        if (webhook) { try { await sendSlack(webhook, `*[${monitor.name}] 카페 문의글 찾기 — 기준선 설정 완료 (${ranAt})*\n기존 문의글 ${found.length}건을 기록했어요. 지금부터 *새로 올라오는 문의글만* 알립니다.`); summary.notified = true; } catch (e) { summary.notifyError = e.message; } }
-      }
-    } else if (notify && fresh.length) {
+    // 새로 올라온 글이 있으면 슬랙으로 보낸다(없으면 전송 생략, 웹 기록은 항상 남김)
+    if (notify && fresh.length) {
       const webhook = resolveWebhook(monitor.slackWebhookUrl);
       if (webhook) { try { await sendSlack(webhook, buildDigest(monitor, ranAt, fresh)); summary.notified = true; } catch (e) { summary.notifyError = e.message || "슬랙 전송 실패"; } }
       else summary.notifyError = "슬랙 웹훅이 설정되지 않아 전송을 건너뜀";
@@ -181,20 +175,20 @@ function mount(app, { dataDir } = {}) {
       id: m.id, name: m.name, keywordCount: (m.keywords || []).length,
       times, scheduleDay: m.scheduleDay || "daily",
       scheduleLabel: `${DAY_LABEL[m.scheduleDay || "daily"] || "매일"} ${times.join(", ")} (${times.length}회)`,
-      paused: !!m.paused, seeded: !!m.seeded,
+      paused: !!m.paused,
       hasOwnWebhook: !!String(m.slackWebhookUrl || "").trim(),
       slackConfigured: !!resolveWebhook(m.slackWebhookUrl),
-      lastRun: last ? { ranAt: last.ranAt, found: last.found, newCount: last.newCount, baseline: !!last.baseline } : null,
+      lastRun: last ? { ranAt: last.ranAt, found: last.found, newCount: last.newCount } : null,
       running: running && runningId === m.id,
     };
   };
 
-  // ── API (관리자 전용) ──
-  app.get("/api/cafe-inquiry/monitors", requireAdmin, (req, res) => {
+  // ── API (마스터 전용) ──
+  app.get("/api/cafe-inquiry/monitors", requireMaster, (req, res) => {
     const db = load();
     res.json({ monitors: db.monitors.map((m) => pub(m, db)), running });
   });
-  app.post("/api/cafe-inquiry/monitors", requireAdmin, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors", requireMaster, (req, res) => {
     const b = req.body || {};
     const name = clean(b.name, 80);
     if (!name) return res.status(400).json({ error: "invalid_input", message: "모니터 이름을 입력하세요." });
@@ -203,13 +197,13 @@ function mount(app, { dataDir } = {}) {
       id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), name,
       slackWebhookUrl: clean(b.slackWebhookUrl, 300), keywords: [],
       times: normTimes(b.times), scheduleDay: normDay(b.scheduleDay),
-      paused: false, seeded: false, createdAt: new Date().toISOString(),
+      paused: false, createdAt: new Date().toISOString(),
     };
     db.monitors.push(m);
     save(db);
     res.status(201).json({ monitor: pub(m, db) });
   });
-  app.patch("/api/cafe-inquiry/monitors/:id", requireAdmin, (req, res) => {
+  app.patch("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -222,7 +216,7 @@ function mount(app, { dataDir } = {}) {
     save(db);
     res.json({ monitor: pub(m, db) });
   });
-  app.delete("/api/cafe-inquiry/monitors/:id", requireAdmin, (req, res) => {
+  app.delete("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
     const db = load();
     db.monitors = db.monitors.filter((m) => m.id !== req.params.id);
     delete db.history[req.params.id];
@@ -231,19 +225,19 @@ function mount(app, { dataDir } = {}) {
   });
 
   // 모니터 1개 상세(웹훅 URL 포함 — 수정 화면 칸 채우기용)
-  app.get("/api/cafe-inquiry/monitors/:id", requireAdmin, (req, res) => {
+  app.get("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
-    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), scheduleDay: m.scheduleDay || "daily", paused: !!m.paused, seeded: !!m.seeded });
+    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), scheduleDay: m.scheduleDay || "daily", paused: !!m.paused });
   });
 
   // 키워드
-  app.get("/api/cafe-inquiry/monitors/:id/keywords", requireAdmin, (req, res) => {
+  app.get("/api/cafe-inquiry/monitors/:id/keywords", requireMaster, (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
     res.json({ keywords: m.keywords || [] });
   });
-  app.post("/api/cafe-inquiry/monitors/:id/keywords", requireAdmin, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/keywords", requireMaster, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -254,7 +248,7 @@ function mount(app, { dataDir } = {}) {
     save(db);
     res.json({ keywords: m.keywords });
   });
-  app.post("/api/cafe-inquiry/monitors/:id/keywords/bulk", requireAdmin, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/keywords/bulk", requireMaster, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -265,7 +259,7 @@ function mount(app, { dataDir } = {}) {
     save(db);
     res.json({ keywords: m.keywords });
   });
-  app.delete("/api/cafe-inquiry/monitors/:id/keywords/:kw", requireAdmin, (req, res) => {
+  app.delete("/api/cafe-inquiry/monitors/:id/keywords/:kw", requireMaster, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -275,7 +269,7 @@ function mount(app, { dataDir } = {}) {
   });
 
   // 지금 확인(백그라운드) + 기록 + 슬랙 테스트
-  app.post("/api/cafe-inquiry/monitors/:id/run", requireAdmin, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/run", requireMaster, (req, res) => {
     if (running) return res.status(409).json({ error: "busy" });
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -283,13 +277,13 @@ function mount(app, { dataDir } = {}) {
     runNow(req.params.id).catch((e) => console.error("[cafe-inquiry] run failed:", e.message));
     res.json({ started: m.keywords.length });
   });
-  app.get("/api/cafe-inquiry/monitors/:id/history", requireAdmin, (req, res) => {
+  app.get("/api/cafe-inquiry/monitors/:id/history", requireMaster, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
     res.json({ history: (db.history[req.params.id] || []).slice().reverse(), answered: db.answered });
   });
   // 문의글 "답변함" 표시(URL 전역). { link, answered:true/false }
-  app.post("/api/cafe-inquiry/monitors/:id/answered", requireAdmin, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/answered", requireMaster, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
     const link = String((req.body || {}).link || "").trim();
@@ -298,14 +292,14 @@ function mount(app, { dataDir } = {}) {
     save(db);
     res.json({ ok: true });
   });
-  app.delete("/api/cafe-inquiry/monitors/:id/history", requireAdmin, (req, res) => {
+  app.delete("/api/cafe-inquiry/monitors/:id/history", requireMaster, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
     db.history[req.params.id] = [];
     save(db);
     res.json({ ok: true });
   });
-  app.post("/api/cafe-inquiry/monitors/:id/test-slack", requireAdmin, async (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/test-slack", requireMaster, async (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
     const webhook = resolveWebhook(m.slackWebhookUrl);
@@ -314,7 +308,7 @@ function mount(app, { dataDir } = {}) {
     catch (e) { res.status(500).json({ error: "slack_failed", message: e.message }); }
   });
 
-  app.get("/api/cafe-inquiry/ping", requireAdmin, (req, res) => res.json({ running, runningId, done: progress.done, total: progress.total }));
+  app.get("/api/cafe-inquiry/ping", requireMaster, (req, res) => res.json({ running, runningId, done: progress.done, total: progress.total }));
 
   // ── 스케줄: 매 분, 각 모니터의 "지정 시각들" 중 지금 시각과 같고 오늘 그 시각에 아직 안 돈 것을 실행 ──
   if (process.env.CAFE_INQUIRY_AUTO !== "off") {

@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>카페 문의글 찾기</title>
+<style>
+:root{--bg:#F1F2F6;--surface:#fff;--surface-2:#F0ECE3;--ink:#1A1C2E;--ink-soft:#6A6F85;--border:#DDE1EA;--accent:#03A94D;--accent-ink:#fff;--good:#1F7A4D;--good-soft:#E4F5EA;--bad:#AE4430;--bad-soft:#FBE9E3;--warn:#A6741A;--warn-soft:#FBF0DA}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14161F;--surface:#1E212E;--surface-2:#262A3A;--ink:#ECEEF6;--ink-soft:#9AA0B8;--border:#333A4D;--accent:#2FD27A;--accent-ink:#0B1512;--good:#4ADE94;--good-soft:#17281F;--bad:#FF7A5C;--bad-soft:#2E1B16;--warn:#E3B24E;--warn-soft:#2E2716}}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px 16px 48px}
+.wrap{max-width:1000px;margin-inline:auto;display:flex;flex-direction:column;gap:18px}
+h1{margin:0;font-size:1.4rem;color:var(--accent)}h2{margin:0 0 10px;font-size:1.05rem}h3{margin:0 0 6px;font-size:.92rem}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.meta{font-size:.82rem;color:var(--ink-soft)}
+input,select,textarea{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;cursor:pointer;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--ink);padding:7px 12px;font-size:.84rem}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+button.danger{color:var(--bad);border-color:var(--bad-soft)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.msg{font-size:.85rem;min-height:1.1em}.msg.err{color:var(--bad)}.msg.ok{color:var(--good)}
+.mon{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 13px;border:1.5px solid var(--border);border-radius:10px;cursor:pointer;background:var(--surface)}
+.mon:hover{border-color:var(--accent)}.mon.active{border-color:var(--accent);background:var(--good-soft)}
+.mon.paused{border-style:dashed}.mon.paused .name{color:var(--ink-soft)}
+.mon .name{font-weight:700;font-size:.92rem}.mon .sub{font-size:.78rem;color:var(--ink-soft);margin-top:2px}
+.badge{display:inline-block;font-size:.68rem;padding:1px 7px;border-radius:10px;margin-left:6px}
+.badge.on{background:var(--good-soft);color:var(--good)}.badge.off{background:var(--bad-soft);color:var(--bad)}
+.badge.new{background:var(--bad-soft);color:var(--bad)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:.8rem;background:var(--surface-2)}
+.chip button{border:0;padding:0 2px;color:var(--ink-soft);background:none}
+table{border-collapse:collapse;width:100%;font-size:.84rem}th,td{padding:7px 9px;border-bottom:1px solid var(--border);text-align:left}
+.hidden,[hidden]{display:none!important}
+.actbtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--ink-soft)}
+.post{font-size:.86rem;padding:6px 0 6px 2px;line-height:1.5;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:baseline}
+.post.answered{opacity:.5}
+.post .cafe{color:var(--ink-soft);font-size:.78rem}
+.ansbtn{font-size:.72rem;font-weight:600;border:1px solid var(--border);background:var(--surface);color:var(--ink-soft);border-radius:5px;padding:1px 7px;cursor:pointer;flex:0 0 auto}
+.ansbtn.on{background:var(--good);color:#fff;border-color:var(--good)}
+.pdate.hot{color:var(--bad);font-weight:700}
+.note{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 10px;font-size:.82rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>🙋 카페 문의글 찾기</h1>
+    <div class="meta">주제·니즈어 키워드를 등록하면, 네이버 카페에 새로 올라온 <b>문의·추천·질문</b> 글을 찾아 <b>처음 보는 글만</b> 슬랙으로 알립니다. 답변으로 자연스럽게 도움을 주세요.</div>
+  </div>
+
+  <section class="card">
+    <h2>모니터 추가</h2>
+    <form id="addForm" class="row">
+      <input name="name" placeholder="모니터 이름 (예: 교통사고 한의원 문의)" maxlength="80" required style="flex:1 1 220px">
+      <button class="primary" type="submit">추가</button>
+    </form>
+    <div class="msg" id="addMsg"></div>
+  </section>
+
+  <section class="card">
+    <h2>모니터 목록</h2>
+    <div class="meta" id="monEmpty" hidden>등록된 모니터가 없습니다. 위에서 추가하세요.</div>
+    <div id="monActive" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div id="pausedToggle" style="margin-top:12px;display:none">
+      <button type="button" id="pausedBtn" class="ghost" style="width:100%;text-align:left">▸ <span id="pausedCount"></span></button>
+      <div id="monPaused" hidden style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+    </div>
+  </section>
+
+  <section class="card" id="detail" hidden>
+    <div class="row" style="justify-content:space-between">
+      <h2 id="dName" style="margin:0"></h2>
+      <div class="actbtns">
+        <button id="runBtn" class="primary" type="button">지금 확인</button>
+        <button id="delBtn" class="danger" type="button">모니터 삭제</button>
+      </div>
+    </div>
+    <div class="msg" id="dMsg"></div>
+    <div id="progWrap" hidden style="margin:6px 0">
+      <div style="font-size:.82rem;color:var(--ink-soft)" id="progText"></div>
+      <div style="height:8px;background:var(--surface-2);border-radius:5px;overflow:hidden;margin-top:3px"><div id="progBar" style="height:100%;width:0;background:var(--accent);transition:width .3s"></div></div>
+    </div>
+
+    <div class="row" style="gap:16px;margin-top:8px;align-items:flex-end">
+      <label class="fld" style="flex:1 1 320px"><b>슬랙 웹훅 URL</b>
+        <input id="dWebhook" placeholder="https://hooks.slack.com/services/..." style="width:100%"></label>
+      <label class="fld"><b>요일</b><select id="dDay"></select></label>
+      <button id="saveSettings" class="primary" type="button">설정 저장</button>
+      <button id="testSlack" type="button">슬랙 테스트</button>
+    </div>
+
+    <div style="margin-top:14px">
+      <b style="font-size:.84rem">실행 시각 <span class="meta" id="timesCount"></span></b>
+      <div class="meta" style="margin:3px 0 6px">하루에 확인할 시각을 자유롭게 추가하세요. 추가한 횟수만큼 매일(또는 지정 요일) 확인합니다.</div>
+      <div class="chips" id="timesChips" style="margin-bottom:8px"></div>
+      <div class="row">
+        <select id="addTime"></select>
+        <button type="button" id="addTimeBtn">시각 추가</button>
+      </div>
+    </div>
+
+    <div style="margin-top:16px">
+      <button type="button" id="kwToggle" class="ghost" style="font-weight:700">검색 키워드 <span id="kwCount"></span> <span id="kwArrow">▸</span></button>
+      <div id="kwBody" hidden style="margin-top:10px">
+      <div class="meta" style="margin-bottom:6px">사람들이 물어볼 법한 <b>넓은 주제·니즈어</b>를 넣으세요. (예: 다이어트 한의원 추천, 교통사고 한의원 어디)</div>
+      <div class="chips" id="kwChips" style="margin-bottom:8px"></div>
+      <form id="kwForm" class="row">
+        <input name="keyword" placeholder="키워드 추가 (예: 산후조리 한의원 추천)" maxlength="100" style="flex:1 1 240px">
+        <button type="submit">추가</button>
+        <button type="button" id="bulkBtn">여러 개 한번에</button>
+      </form>
+      <div id="bulkWrap" hidden style="margin-top:8px">
+        <textarea id="bulkInput" rows="3" placeholder="쉼표(,)나 줄바꿈으로 구분해 여러 키워드를 붙여넣으세요" style="width:100%"></textarea>
+        <button type="button" id="bulkAdd" class="primary" style="margin-top:6px">일괄 추가</button>
+      </div>
+      </div>
+    </div>
+
+    <div style="margin-top:16px">
+      <h3 id="resultTitle">최근 발견한 문의글</h3>
+      <div id="resultView"><div class="meta">아직 확인 결과가 없습니다. "지금 확인"을 눌러보세요.</div></div>
+    </div>
+
+    <div style="margin-top:16px">
+      <div class="row" style="justify-content:space-between"><h3 style="margin:0">실행 기록</h3><button id="clearHist" class="danger" type="button" style="font-size:.76rem;padding:3px 8px">기록 비우기</button></div>
+      <div id="histTable"></div>
+    </div>
+  </section>
+</div>
+<script src="/programs.js"></script>
+<script>
+Programs.mountBar("cafeinquiry");
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const api = async (url, method = "GET", body) => {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = "/login.html"; throw new Error("login"); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.message || d.error || "요청 실패"), { status: r.status });
+  return d;
+};
+const flash = (sel, text, cls = "ok") => { const e = $(sel); e.textContent = text; e.className = "msg " + cls; };
+const DAYS = [["daily", "매일"], ["mon", "매주 월"], ["tue", "매주 화"], ["wed", "매주 수"], ["thu", "매주 목"], ["fri", "매주 금"], ["sat", "매주 토"], ["sun", "매주 일"]];
+const params = new URLSearchParams(location.search);
+let currentId = params.get("monitor") || null;
+let monitors = [];
+let curTimes = [];       // 수정 중 모니터의 실행 시각(편집용)
+let answeredSet = {};
+
+// 30분 단위 시각 옵션(이미 추가된 시각은 제외)
+function addTimeOptions() {
+  let opts = "";
+  for (let h = 0; h < 24; h++) for (const mm of ["00", "30"]) {
+    const t = `${String(h).padStart(2, "0")}:${mm}`;
+    if (curTimes.includes(t)) continue;
+    opts += `<option value="${t}">${t}</option>`;
+  }
+  $("#addTime").innerHTML = opts || `<option value="">(모든 시각 추가됨)</option>`;
+}
+function renderTimes() {
+  curTimes = [...new Set(curTimes)].sort();
+  $("#timesCount").textContent = `(${curTimes.length}회/일)`;
+  $("#timesChips").innerHTML = curTimes.length
+    ? curTimes.map((t) => `<span class="chip">${esc(t)}<button type="button" data-rmtime="${esc(t)}">✕</button></span>`).join("")
+    : '<span class="meta">시각이 없습니다. 아래에서 추가하세요(없으면 09:00으로 저장됩니다).</span>';
+  addTimeOptions();
+}
+
+function monRow(m) {
+  const slack = m.slackConfigured ? `<span class="badge on">슬랙 ${m.hasOwnWebhook ? "전용" : "기본"}</span>` : `<span class="badge off">슬랙 미설정</span>`;
+  const paused = m.paused ? `<span class="badge off">⏸ 중지됨</span>` : "";
+  const nb = m.lastRun && !m.lastRun.baseline && m.lastRun.newCount ? `<span class="badge new">새 ${m.lastRun.newCount}건</span>` : "";
+  const last = m.lastRun ? `마지막: ${esc(m.lastRun.ranAt)}${m.lastRun.baseline ? " · 기준선 설정" : ` · 새 글 ${m.lastRun.newCount}건`}` : (m.running ? "확인 중…" : "아직 실행 안함");
+  return `<div class="mon${m.id === currentId ? " active" : ""}${m.paused ? " paused" : ""}" data-open="${m.id}">
+    <div><span class="name">${esc(m.name)}${slack}${paused}${nb}</span><div class="sub">${esc(m.scheduleLabel)} · 키워드 ${m.keywordCount}개 · ${last}</div></div>
+    <div class="actbtns"><button data-pause="${m.id}" data-paused="${m.paused}">${m.paused ? "▶ 재개" : "⏸ 중지"}</button></div></div>`;
+}
+
+let pausedExpanded = false;
+async function loadMonitors() {
+  const d = await api("/api/cafe-inquiry/monitors");
+  monitors = d.monitors;
+  $("#monEmpty").hidden = monitors.length > 0;
+  const active = monitors.filter((m) => !m.paused), stopped = monitors.filter((m) => m.paused);
+  $("#monActive").innerHTML = active.length ? active.map(monRow).join("") : (monitors.length ? '<div class="meta">실행 중인 모니터가 없습니다.</div>' : "");
+  $("#pausedToggle").style.display = stopped.length ? "block" : "none";
+  $("#monPaused").innerHTML = stopped.map(monRow).join("");
+  $("#monPaused").hidden = !pausedExpanded;
+  $("#pausedBtn").textContent = `${pausedExpanded ? "▾" : "▸"} 중지된 모니터 ${stopped.length}개 ${pausedExpanded ? "숨기기" : "보기"}`;
+  if (currentId && !monitors.some((m) => m.id === currentId)) currentId = null;
+  if (currentId) await openDetail(currentId); else $("#detail").hidden = true;
+}
+
+async function openDetail(id) {
+  currentId = id;
+  const m = monitors.find((x) => x.id === id);
+  if (!m) { $("#detail").hidden = true; return; }
+  $("#detail").hidden = false;
+  $("#dName").textContent = m.name;
+  $("#dDay").innerHTML = DAYS.map(([v, t]) => `<option value="${v}"${v === m.scheduleDay ? " selected" : ""}>${t}</option>`).join("");
+  curTimes = (m.times || []).slice();
+  renderTimes();
+  $("#runBtn").disabled = m.running;
+  $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
+  if (m.running) pollRunning();
+  $("#kwBody").hidden = true; $("#kwArrow").textContent = "▸";
+  try { const d = await api("/api/cafe-inquiry/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; curTimes = (d.times || []).slice(); renderTimes(); renderKeywords(d.keywords); } catch {}
+  await loadHistory(id);
+  document.querySelectorAll(".mon").forEach((el) => el.classList.toggle("active", el.dataset.open === id));
+}
+
+function renderKeywords(keywords) {
+  $("#kwCount").textContent = `(${keywords.length}개)`;
+  $("#kwChips").innerHTML = keywords.length ? keywords.map((k) => `<span class="chip">${esc(k)}<button type="button" data-rmkw="${esc(k)}">✕</button></span>`).join("") : '<span class="meta">키워드가 없습니다.</span>';
+}
+
+async function loadHistory(id) {
+  const d = await api("/api/cafe-inquiry/monitors/" + id + "/history");
+  answeredSet = d.answered || {};
+  renderResults(d.history[0]);
+  if (!d.history.length) { $("#histTable").innerHTML = '<div class="meta">실행 기록이 없습니다.</div>'; return; }
+  $("#histTable").innerHTML = '<table><thead><tr><th>실행 시각</th><th>키워드</th><th>발견</th><th>새 글</th><th>슬랙</th></tr></thead><tbody>'
+    + d.history.map((r) => `<tr><td>${esc(r.ranAt)}</td><td>${r.keywordsChecked}개</td><td>${r.found}건</td><td>${r.baseline ? "기준선" : (r.newCount + "건")}</td><td>${r.notified ? "✅ 전송" : (r.notifyError ? "⚠️ " + esc(r.notifyError) : "-")}</td></tr>`).join("")
+    + "</tbody></table>";
+}
+function renderResults(run) {
+  const v = $("#resultView");
+  if (!run) { $("#resultTitle").textContent = "최근 발견한 문의글"; v.innerHTML = '<div class="meta">아직 확인 결과가 없습니다. "지금 확인"을 눌러보세요.</div>'; return; }
+  if (run.baseline) {
+    $("#resultTitle").textContent = `최근 실행 (${esc(run.ranAt)})`;
+    v.innerHTML = `<div class="note">최초 실행이라 기존 문의글 ${run.found}건을 기준선으로 기록했어요. 다음 확인부터 <b>새로 올라오는 글만</b> 여기와 슬랙에 표시됩니다.</div>`;
+    return;
+  }
+  const posts = run.posts || [];
+  $("#resultTitle").textContent = `새 문의글 ${posts.length}건 (${esc(run.ranAt)} · 확인 ${run.found}건 중)`;
+  if (!posts.length) { v.innerHTML = '<div class="meta">이번에 새로 올라온 문의글이 없습니다.</div>'; return; }
+  v.innerHTML = posts.map((p) => {
+    const an = !!answeredSet[p.link];
+    const meta = [];
+    if (p.cafe) meta.push(esc(p.cafe));
+    if (p.date) meta.push(`<span class="pdate${p.recent ? " hot" : ""}">${esc(p.date)}</span>`);
+    if (p.keyword) meta.push(`🔎 ${esc(p.keyword)}`);
+    const metaHtml = meta.length ? ` <span class="cafe">(${meta.join(" · ")})</span>` : "";
+    return `<div class="post${an ? " answered" : ""}"><button class="ansbtn${an ? " on" : ""}" data-link="${esc(p.link)}">${an ? "✓ 답변함" : "답변함"}</button><span><a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${metaHtml}</span></div>`;
+  }).join("");
+}
+$("#resultView").addEventListener("click", async (e) => {
+  const b = e.target.closest(".ansbtn"); if (!b) return;
+  const link = b.dataset.link, will = !b.classList.contains("on");
+  try {
+    await api("/api/cafe-inquiry/monitors/" + currentId + "/answered", "POST", { link, answered: will });
+    b.classList.toggle("on", will); b.textContent = will ? "✓ 답변함" : "답변함"; b.closest(".post").classList.toggle("answered", will);
+    if (will) answeredSet[link] = true; else delete answeredSet[link];
+  } catch (err) { alert(err.message); }
+});
+
+$("#addForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = new FormData(e.target).get("name").trim();
+  if (!name) return;
+  try { const r = await api("/api/cafe-inquiry/monitors", "POST", { name }); e.target.reset(); currentId = r.monitor.id; await loadMonitors(); flash("#addMsg", "모니터를 추가했습니다. 키워드와 실행 시각을 설정하세요."); }
+  catch (err) { flash("#addMsg", err.message, "err"); }
+});
+
+async function monClick(e) {
+  const pause = e.target.closest("[data-pause]");
+  if (pause) { e.stopPropagation(); try { await api("/api/cafe-inquiry/monitors/" + pause.dataset.pause, "PATCH", { paused: pause.dataset.paused !== "true" }); await loadMonitors(); } catch (err) { alert(err.message); } return; }
+  const open = e.target.closest("[data-open]");
+  if (open) { history.replaceState(null, "", "/cafe-inquiry.html?monitor=" + open.dataset.open); await openDetail(open.dataset.open); }
+}
+$("#monActive").addEventListener("click", monClick);
+$("#monPaused").addEventListener("click", monClick);
+$("#pausedBtn").addEventListener("click", () => { pausedExpanded = !pausedExpanded; const n = monitors.filter((m) => m.paused).length; $("#monPaused").hidden = !pausedExpanded; $("#pausedBtn").textContent = `${pausedExpanded ? "▾" : "▸"} 중지된 모니터 ${n}개 ${pausedExpanded ? "숨기기" : "보기"}`; });
+$("#kwToggle").addEventListener("click", () => { const h = $("#kwBody").hidden; $("#kwBody").hidden = !h; $("#kwArrow").textContent = h ? "▾" : "▸"; });
+
+// 실행 시각 추가/삭제(편집만, 저장은 "설정 저장"으로)
+$("#addTimeBtn").addEventListener("click", () => { const t = $("#addTime").value; if (t && !curTimes.includes(t)) { curTimes.push(t); renderTimes(); } });
+$("#timesChips").addEventListener("click", (e) => { const b = e.target.closest("[data-rmtime]"); if (!b) return; curTimes = curTimes.filter((t) => t !== b.dataset.rmtime); renderTimes(); });
+
+$("#saveSettings").addEventListener("click", async () => {
+  const body = { slackWebhookUrl: $("#dWebhook").value.trim(), times: curTimes, scheduleDay: $("#dDay").value };
+  try { await api("/api/cafe-inquiry/monitors/" + currentId, "PATCH", body); flash("#dMsg", "설정을 저장했습니다. (웹훅은 보안상 저장 후 목록에 표시되지 않습니다)"); await loadMonitors(); }
+  catch (err) { flash("#dMsg", err.message, "err"); }
+});
+$("#testSlack").addEventListener("click", async () => {
+  try { await api("/api/cafe-inquiry/monitors/" + currentId + "/test-slack", "POST"); flash("#dMsg", "슬랙으로 테스트 메시지를 보냈습니다. 채널을 확인하세요."); }
+  catch (err) { flash("#dMsg", err.message, "err"); }
+});
+let pollTimer = null;
+function pollRunning() {
+  if (pollTimer) return;
+  $("#progWrap").hidden = false;
+  pollTimer = setInterval(async () => {
+    try {
+      const s = await api("/api/cafe-inquiry/ping");
+      if (s.running) {
+        const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+        $("#progText").textContent = `${s.done} / ${s.total}개 확인 (${pct}%)`;
+        $("#progBar").style.width = pct + "%";
+      } else {
+        clearInterval(pollTimer); pollTimer = null;
+        $("#progWrap").hidden = true; $("#progBar").style.width = "0";
+        await loadMonitors(); if (currentId) { await openDetail(currentId); }
+        flash("#dMsg", "확인이 끝났습니다. 아래 결과를 확인하세요.");
+      }
+    } catch { clearInterval(pollTimer); pollTimer = null; $("#progWrap").hidden = true; }
+  }, 2000);
+}
+$("#runBtn").addEventListener("click", async () => {
+  try { await api("/api/cafe-inquiry/monitors/" + currentId + "/run", "POST"); flash("#dMsg", "확인을 시작했습니다. 키워드가 많으면 수 분 걸릴 수 있어요(자동 갱신됩니다)."); $("#runBtn").disabled = true; $("#runBtn").textContent = "확인 중…"; pollRunning(); }
+  catch (err) { flash("#dMsg", err.status === 409 ? "다른 확인이 진행 중입니다. 잠시 후 다시 시도하세요." : (err.status === 400 ? "검색 키워드를 먼저 추가하세요." : err.message), "err"); }
+});
+$("#delBtn").addEventListener("click", async () => {
+  const m = monitors.find((x) => x.id === currentId); if (!m) return;
+  if (!confirm(`"${m.name}" 모니터를 삭제할까요? 키워드와 기록이 모두 사라집니다.`)) return;
+  try { await api("/api/cafe-inquiry/monitors/" + currentId, "DELETE"); currentId = null; history.replaceState(null, "", "/cafe-inquiry.html"); await loadMonitors(); } catch (err) { alert(err.message); }
+});
+$("#clearHist").addEventListener("click", async () => {
+  if (!confirm("이 모니터의 실행 기록을 모두 비울까요?")) return;
+  try { await api("/api/cafe-inquiry/monitors/" + currentId + "/history", "DELETE"); await loadHistory(currentId); } catch (err) { alert(err.message); }
+});
+
+$("#kwForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const kw = new FormData(e.target).get("keyword").trim();
+  if (!kw) return;
+  try { const d = await api("/api/cafe-inquiry/monitors/" + currentId + "/keywords", "POST", { keyword: kw }); e.target.reset(); renderKeywords(d.keywords); loadMonitors(); } catch (err) { alert(err.message); }
+});
+$("#bulkBtn").addEventListener("click", () => { $("#bulkWrap").hidden = !$("#bulkWrap").hidden; });
+$("#bulkAdd").addEventListener("click", async () => {
+  const v = $("#bulkInput").value.trim(); if (!v) return;
+  try { const d = await api("/api/cafe-inquiry/monitors/" + currentId + "/keywords/bulk", "POST", { keywords: v }); $("#bulkInput").value = ""; $("#bulkWrap").hidden = true; renderKeywords(d.keywords); loadMonitors(); } catch (err) { alert(err.message); }
+});
+$("#kwChips").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-rmkw]"); if (!b) return;
+  try { const d = await api("/api/cafe-inquiry/monitors/" + currentId + "/keywords/" + encodeURIComponent(b.dataset.rmkw), "DELETE"); renderKeywords(d.keywords); loadMonitors(); } catch (err) { alert(err.message); }
+});
+
+loadMonitors().catch(() => {});
+</script>
+</body>
+</html>

@@ -17,62 +17,65 @@ test("cafe-inquiry: 문의글 판별(질문 신호 있는 제목만)", () => {
 test("cafe-inquiry: 모니터/시각/키워드/답변함/권한", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cafeinq-"));
   const port = 5400 + Math.floor(Math.random() * 300);
-  const child = spawn("node", [path.join(__dirname, "..", "server.js")], { env: { ...process.env, PORT: String(port), DATA_DIR: dir, RANK_AUTO: "off", CAFE_COMMENT_AUTO: "off", CAFE_ALERT_AUTO: "off", CAFE_INQUIRY_AUTO: "off", APP_PASSWORD: "adminpass123" }, stdio: "ignore" });
+  const child = spawn("node", [path.join(__dirname, "..", "server.js")], { env: { ...process.env, PORT: String(port), DATA_DIR: dir, RANK_AUTO: "off", CAFE_COMMENT_AUTO: "off", CAFE_ALERT_AUTO: "off", CAFE_INQUIRY_AUTO: "off", APP_PASSWORD: "adminpass123", MASTER_PASSWORD: "masterpass123" }, stdio: "ignore" });
   const base = `http://127.0.0.1:${port}`;
   const client = () => { let cookie = ""; return { call: async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { "Content-Type": "application/json", ...(cookie ? { cookie } : {}) }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get("set-cookie"); if (sc) cookie = sc.split(";")[0]; const data = await r.json().catch(() => null); return { status: r.status, data }; } }; };
   try {
     for (let i = 0; i < 50; i++) { try { await fetch(base + "/healthz"); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
-    const anon = client(), admin = client();
-    assert.strictEqual((await anon.call("GET", "/api/cafe-inquiry/monitors")).status, 401);
+    const anon = client(), admin = client(), master = client();
+    assert.strictEqual((await anon.call("GET", "/api/cafe-inquiry/monitors")).status, 401); // 비로그인 차단
     assert.strictEqual((await admin.call("POST", "/api/login", { username: "admin", password: "adminpass123" })).status, 200);
+    assert.strictEqual((await master.call("POST", "/api/login", { username: "master", password: "masterpass123" })).status, 200);
+    // 마스터 전용: 일반 관리자는 차단(403)
+    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors")).status, 403);
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors")).status, 200);
 
-    // 생성: 이름 필수, 기본 시각 09:00, 기준선 아직 안잡힘
-    assert.strictEqual((await admin.call("POST", "/api/cafe-inquiry/monitors", { name: "" })).status, 400);
-    const c = await admin.call("POST", "/api/cafe-inquiry/monitors", { name: "교통사고 문의", times: ["13:00", "09:00", "09:00", "bad"] });
+    // 생성: 이름 필수, 기본 시각은 지정값 정규화
+    assert.strictEqual((await master.call("POST", "/api/cafe-inquiry/monitors", { name: "" })).status, 400);
+    const c = await master.call("POST", "/api/cafe-inquiry/monitors", { name: "교통사고 문의", times: ["13:00", "09:00", "09:00", "bad"] });
     assert.strictEqual(c.status, 201);
     const id = c.data.monitor.id;
     assert.deepStrictEqual(c.data.monitor.times, ["09:00", "13:00"]); // 중복·무효 제거 + 정렬
-    assert.strictEqual(c.data.monitor.seeded, false);
     assert.strictEqual(c.data.monitor.paused, false);
 
     // 시각 수정(수동 지정): 여러 개
-    const p = await admin.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { times: ["08:00", "12:30", "18:00"] });
+    const p = await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { times: ["08:00", "12:30", "18:00"] });
     assert.deepStrictEqual(p.data.monitor.times, ["08:00", "12:30", "18:00"]);
     assert.strictEqual(p.data.monitor.scheduleLabel.includes("3회"), true);
     // 빈 배열이면 09:00 기본
-    assert.deepStrictEqual((await admin.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { times: [] })).data.monitor.times, ["09:00"]);
+    assert.deepStrictEqual((await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { times: [] })).data.monitor.times, ["09:00"]);
 
     // 키워드 추가/일괄/삭제
-    await admin.call("POST", "/api/cafe-inquiry/monitors/" + id + "/keywords", { keyword: "교통사고 한의원 추천" });
-    await admin.call("POST", "/api/cafe-inquiry/monitors/" + id + "/keywords/bulk", { keywords: "자동차보험 한의원, 교통사고 한방\n추나요법 어디" });
-    let kd = await admin.call("GET", "/api/cafe-inquiry/monitors/" + id + "/keywords");
+    await master.call("POST", "/api/cafe-inquiry/monitors/" + id + "/keywords", { keyword: "교통사고 한의원 추천" });
+    await master.call("POST", "/api/cafe-inquiry/monitors/" + id + "/keywords/bulk", { keywords: "자동차보험 한의원, 교통사고 한방\n추나요법 어디" });
+    let kd = await master.call("GET", "/api/cafe-inquiry/monitors/" + id + "/keywords");
     assert.strictEqual(kd.data.keywords.length, 4);
-    await admin.call("DELETE", "/api/cafe-inquiry/monitors/" + id + "/keywords/" + encodeURIComponent("교통사고 한방"));
-    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors/" + id + "/keywords")).data.keywords.length, 3);
+    await master.call("DELETE", "/api/cafe-inquiry/monitors/" + id + "/keywords/" + encodeURIComponent("교통사고 한방"));
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/" + id + "/keywords")).data.keywords.length, 3);
 
     // 답변함 표시(URL 전역) 토글 + 기록 응답에 answered 포함
     const link = "https://cafe.naver.com/abc/123";
-    await admin.call("POST", "/api/cafe-inquiry/monitors/" + id + "/answered", { link });
-    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors/" + id + "/history")).data.answered[link], true);
-    await admin.call("POST", "/api/cafe-inquiry/monitors/" + id + "/answered", { link, answered: false });
-    assert.ok(!(await admin.call("GET", "/api/cafe-inquiry/monitors/" + id + "/history")).data.answered[link]);
+    await master.call("POST", "/api/cafe-inquiry/monitors/" + id + "/answered", { link });
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/" + id + "/history")).data.answered[link], true);
+    await master.call("POST", "/api/cafe-inquiry/monitors/" + id + "/answered", { link, answered: false });
+    assert.ok(!(await master.call("GET", "/api/cafe-inquiry/monitors/" + id + "/history")).data.answered[link]);
 
     // 상세는 웹훅 값을 돌려줘야 함(칸 채우기용)
-    await admin.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { slackWebhookUrl: "https://hooks.slack.com/services/x" });
-    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors/" + id)).data.slackWebhookUrl, "https://hooks.slack.com/services/x");
+    await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { slackWebhookUrl: "https://hooks.slack.com/services/x" });
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/" + id)).data.slackWebhookUrl, "https://hooks.slack.com/services/x");
 
     // 키워드 없으면 실행 거부 아님(지금은 키워드 3개라 409/busy 아님) — 키워드 0개 모니터로 400 확인
-    const empty = await admin.call("POST", "/api/cafe-inquiry/monitors", { name: "빈모니터" });
-    assert.strictEqual((await admin.call("POST", "/api/cafe-inquiry/monitors/" + empty.data.monitor.id + "/run")).status, 400);
+    const empty = await master.call("POST", "/api/cafe-inquiry/monitors", { name: "빈모니터" });
+    assert.strictEqual((await master.call("POST", "/api/cafe-inquiry/monitors/" + empty.data.monitor.id + "/run")).status, 400);
 
     // 일시중지/재개
-    assert.strictEqual((await admin.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { paused: true })).data.monitor.paused, true);
-    assert.strictEqual((await admin.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { paused: false })).data.monitor.paused, false);
+    assert.strictEqual((await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { paused: true })).data.monitor.paused, true);
+    assert.strictEqual((await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { paused: false })).data.monitor.paused, false);
 
     // 삭제
-    await admin.call("DELETE", "/api/cafe-inquiry/monitors/" + empty.data.monitor.id);
-    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors")).data.monitors.length, 1);
-    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors/nope")).status, 404);
+    await master.call("DELETE", "/api/cafe-inquiry/monitors/" + empty.data.monitor.id);
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors")).data.monitors.length, 1);
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/nope")).status, 404);
   } finally {
     child.kill();
     fs.rmSync(dir, { recursive: true, force: true });

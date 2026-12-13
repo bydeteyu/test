@@ -171,8 +171,8 @@ function renderTimes() {
 function monRow(m) {
   const slack = m.slackConfigured ? `<span class="badge on">슬랙 ${m.hasOwnWebhook ? "전용" : "기본"}</span>` : `<span class="badge off">슬랙 미설정</span>`;
   const paused = m.paused ? `<span class="badge off">⏸ 중지됨</span>` : "";
-  const nb = m.lastRun && !m.lastRun.baseline && m.lastRun.newCount ? `<span class="badge new">새 ${m.lastRun.newCount}건</span>` : "";
-  const last = m.lastRun ? `마지막: ${esc(m.lastRun.ranAt)}${m.lastRun.baseline ? " · 기준선 설정" : ` · 새 글 ${m.lastRun.newCount}건`}` : (m.running ? "확인 중…" : "아직 실행 안함");
+  const nb = m.lastRun && m.lastRun.newCount ? `<span class="badge new">새 ${m.lastRun.newCount}건</span>` : "";
+  const last = m.lastRun ? `마지막: ${esc(m.lastRun.ranAt)} · 발견 ${m.lastRun.found}건${m.lastRun.newCount ? ` (새 ${m.lastRun.newCount})` : ""}` : (m.running ? "확인 중…" : "아직 실행 안함");
   return `<div class="mon${m.id === currentId ? " active" : ""}${m.paused ? " paused" : ""}" data-open="${m.id}">
     <div><span class="name">${esc(m.name)}${slack}${paused}${nb}</span><div class="sub">${esc(m.scheduleLabel)} · 키워드 ${m.keywordCount}개 · ${last}</div></div>
     <div class="actbtns"><button data-pause="${m.id}" data-paused="${m.paused}">${m.paused ? "▶ 재개" : "⏸ 중지"}</button></div></div>`;
@@ -222,20 +222,15 @@ async function loadHistory(id) {
   renderResults(d.history[0]);
   if (!d.history.length) { $("#histTable").innerHTML = '<div class="meta">실행 기록이 없습니다.</div>'; return; }
   $("#histTable").innerHTML = '<table><thead><tr><th>실행 시각</th><th>키워드</th><th>발견</th><th>새 글</th><th>슬랙</th></tr></thead><tbody>'
-    + d.history.map((r) => `<tr><td>${esc(r.ranAt)}</td><td>${r.keywordsChecked}개</td><td>${r.found}건</td><td>${r.baseline ? "기준선" : (r.newCount + "건")}</td><td>${r.notified ? "✅ 전송" : (r.notifyError ? "⚠️ " + esc(r.notifyError) : "-")}</td></tr>`).join("")
+    + d.history.map((r) => `<tr><td>${esc(r.ranAt)}</td><td>${r.keywordsChecked}개</td><td>${r.found}건</td><td>${r.newCount}건</td><td>${r.notified ? "✅ 전송" : (r.notifyError ? "⚠️ " + esc(r.notifyError) : "-")}</td></tr>`).join("")
     + "</tbody></table>";
 }
 function renderResults(run) {
   const v = $("#resultView");
   if (!run) { $("#resultTitle").textContent = "최근 발견한 문의글"; v.innerHTML = '<div class="meta">아직 확인 결과가 없습니다. "지금 확인"을 눌러보세요.</div>'; return; }
-  if (run.baseline) {
-    $("#resultTitle").textContent = `최근 실행 (${esc(run.ranAt)})`;
-    v.innerHTML = `<div class="note">최초 실행이라 기존 문의글 ${run.found}건을 기준선으로 기록했어요. 다음 확인부터 <b>새로 올라오는 글만</b> 여기와 슬랙에 표시됩니다.</div>`;
-    return;
-  }
   const posts = run.posts || [];
-  $("#resultTitle").textContent = `새 문의글 ${posts.length}건 (${esc(run.ranAt)} · 확인 ${run.found}건 중)`;
-  if (!posts.length) { v.innerHTML = '<div class="meta">이번에 새로 올라온 문의글이 없습니다.</div>'; return; }
+  $("#resultTitle").textContent = `발견한 문의글 ${run.found}건 (새 ${run.newCount}건 · ${esc(run.ranAt)})`;
+  if (!posts.length) { v.innerHTML = '<div class="meta">이번 확인에서 문의글을 찾지 못했습니다.</div>'; return; }
   v.innerHTML = posts.map((p) => {
     const an = !!answeredSet[p.link];
     const meta = [];
@@ -243,7 +238,8 @@ function renderResults(run) {
     if (p.date) meta.push(`<span class="pdate${p.recent ? " hot" : ""}">${esc(p.date)}</span>`);
     if (p.keyword) meta.push(`🔎 ${esc(p.keyword)}`);
     const metaHtml = meta.length ? ` <span class="cafe">(${meta.join(" · ")})</span>` : "";
-    return `<div class="post${an ? " answered" : ""}"><button class="ansbtn${an ? " on" : ""}" data-link="${esc(p.link)}">${an ? "✓ 답변함" : "답변함"}</button><span><a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${metaHtml}</span></div>`;
+    const nb = p.isNew ? `<span class="badge new">새 글</span> ` : "";
+    return `<div class="post${an ? " answered" : ""}"><button class="ansbtn${an ? " on" : ""}" data-link="${esc(p.link)}">${an ? "✓ 답변함" : "답변함"}</button><span>${nb}<a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.title)}</a>${metaHtml}</span></div>`;
   }).join("");
 }
 $("#resultView").addEventListener("click", async (e) => {

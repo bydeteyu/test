@@ -557,7 +557,7 @@ app.locals.threads = require("./threads").mount(app, { dataDir: DATA_DIR, schedu
 require("./experiments").mount(app, { dataDir: DATA_DIR });
 app.locals.cafeComments = require("./cafe-comments").mount(app, { dataDir: DATA_DIR, schedules });
 app.locals.cafeAlert = require("./cafe-alert").mount(app, { dataDir: DATA_DIR, schedules });
-app.locals.cafeInquiry = require("./cafe-inquiry").mount(app, { dataDir: DATA_DIR });
+app.locals.cafeInquiry = require("./cafe-inquiry").mount(app, { dataDir: DATA_DIR, auth });
 app.locals.partners = require("./partners").mount(app, { dataDir: DATA_DIR });
 app.locals.finance = require("./finance").mount(app, { dataDir: DATA_DIR, auth });
 

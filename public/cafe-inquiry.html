@@ -253,6 +253,7 @@ function renderResults(run) {
   $("#resultTitle").textContent = title;
   // 진단: 키워드별 수집 현황(원시→최근→문의) + 에러. 0건일 때 원인 파악용.
   let diag = "";
+  if (run.aiError) diag += `<div class="note" style="margin:6px 0">⚠️ AI 판별 오류: ${esc(run.aiError)}<br><span class="meta">이 경우 글은 거르지 않고 그대로 표시됩니다(안전). 보통 크레딧 부족 / 모델명 / 응답형식 문제입니다.</span></div>`;
   if (Array.isArray(run.keywordStats) && run.keywordStats.length) {
     const rows = run.keywordStats.map((s) => s.error
       ? `<div style="color:var(--bad)">⚠️ ${esc(s.keyword)} — ${esc(s.error)}</div>`

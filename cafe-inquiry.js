@@ -91,19 +91,23 @@ async function aiComplete(system, user, maxTokens) {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${AI_KEY}` },
       body: JSON.stringify({ model: AI_MODEL, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(40000),
     });
-    if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
+    if (!r.ok) throw new Error(`AI HTTP ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
     const data = await r.json();
-    return ((data.choices || [])[0] || {}).message?.content || "";
+    const msg = ((data.choices || [])[0] || {}).message || {};
+    let content = msg.content;
+    if (Array.isArray(content)) content = content.map((c) => (typeof c === "string" ? c : (c.text || c.content || ""))).join("");
+    if (!content && msg.reasoning_content) content = msg.reasoning_content; // 일부 추론형 모델
+    return content || "";
   }
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({ model: AI_MODEL, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(40000),
   });
-  if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
+  if (!r.ok) throw new Error(`AI HTTP ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
   const data = await r.json();
   return (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
@@ -113,10 +117,11 @@ async function aiClassifyBatch(posts, topics, guide) {
   const list = posts.map((p, i) => `${i + 1}. [카페]${p.cafe || "-"} [제목]${p.title}`).join("\n");
   const goal = String(guide || "").trim() ? `우리 캠페인 목적/지시: ${String(guide).trim()}\n` : "";
   const user = `우리 소재/키워드: ${topics}\n${goal}\n아래 글들을 번호별로 분류해 JSON 배열로만 답해라.\n${list}`;
-  const text = await aiComplete(AI_SYSTEM, user, Math.min(4096, 128 + posts.length * 40));
+  // 추론형 모델이 생각 토큰을 많이 쓰면 JSON이 잘리므로 출력 여유를 넉넉히 준다.
+  const text = await aiComplete(AI_SYSTEM, user, Math.min(8192, 1200 + posts.length * 80));
   const m = /\[[\s\S]*\]/.exec(text || "");
-  if (!m) throw new Error("AI 응답 파싱 실패");
-  const arr = JSON.parse(m[0]);
+  if (!m) throw new Error(`AI 응답 파싱 실패: ${(text || "(빈 응답)").replace(/\s+/g, " ").slice(0, 160)}`);
+  let arr; try { arr = JSON.parse(m[0]); } catch { throw new Error(`AI JSON 오류: ${m[0].slice(0, 160)}`); }
   const byI = new Map();
   for (const o of (Array.isArray(arr) ? arr : [])) {
     const i = Number(o && o.i);
@@ -237,8 +242,9 @@ function mount(app, { dataDir, auth } = {}) {
     // 최종 통과: AI 켜짐 → 진짜 질문+접점2↑(또는 AI오류), AI 꺼짐 → 새 글 전부
     const passed = fresh.filter((p) => (useAi ? aiPassed(p.ai) : true));
 
+    const aiError = (posts.find((p) => p.ai && p.ai.error) || {}).ai?.error || null; // 첫 AI 오류(진단용)
     const summary = {
-      ranAt, keywordsChecked: kws.length, aiUsed: useAi,
+      ranAt, keywordsChecked: kws.length, aiUsed: useAi, aiError,
       found: found.length, newCount: fresh.length, passedCount: passed.length,
       posts, errors, keywordStats, notified: false, notifyError: null,
     };

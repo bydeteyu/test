@@ -532,14 +532,15 @@ function mount(app, { dataDir, schedules }) {
     const db = load();
     const body = req.body || {};
     // "확장대상 전체": 모든 프로젝트의 확장 지정을 전부 해제한다
-    if (body.reset) { for (const p of db.posts) { delete p.extScan; delete p.extOff; } save(db); return res.json({ ok: true, count: db.posts.filter((p) => p.source === "public").length, allProjects: true }); }
+    if (body.reset) { for (const p of db.posts) { delete p.extScan; delete p.extOff; delete p.extPending; } save(db); return res.json({ ok: true, count: db.posts.filter((p) => p.source === "public").length, allProjects: true }); }
     const pid = String(body.projectId || "").trim();
     if (!pid) return res.status(400).json({ error: "invalid_input", message: "프로젝트를 지정하세요." });
     const ps = db.posts.filter((p) => p.projectId === pid);
     const ids = Array.isArray(body.postIds) ? body.postIds.map(String) : [];
     if (!ids.length) return res.status(400).json({ error: "invalid_input", message: "대상으로 지정할 글을 먼저 체크하세요." });
     let on = 0;
-    for (const p of ps) { p.extScan = ids.includes(p.id); delete p.extOff; if (p.extScan) on++; }
+    // 지정한 글엔 extPending(이번 조회 라운드 대기) 표시 → 전부 보고되면 자동으로 기본값으로 되돌린다
+    for (const p of ps) { p.extScan = ids.includes(p.id); delete p.extOff; if (p.extScan) { p.extPending = true; on++; } else delete p.extPending; }
     save(db);
     res.json({ ok: true, on });
   });
@@ -559,8 +560,17 @@ function mount(app, { dataDir, schedules }) {
     if (t && !isJunkText(t) && (!p.text || /^[\w.]+$/.test(p.text))) p.text = t; // 본문이 아직 없는 글만 채운다(이미 있는 제목은 유지)
     p.lastError = null;
     p.extAt = new Date().toISOString();
+    // "확장(T) 대상" 지정 조회가 끝났는지 확인: 이 글이 대기중이었고, 남은 대기 글이 없으면
+    // 자동으로 "확장대상 전체"(기본값)로 되돌린다.
+    const wasPending = !!p.extPending;
+    delete p.extPending;
+    let autoReset = false;
+    if (wasPending && !db.posts.some((x) => x.extPending)) {
+      for (const x of db.posts) { delete x.extScan; delete x.extOff; delete x.extPending; }
+      autoReset = true;
+    }
     save(db);
-    res.json({ ok: true, saved: got });
+    res.json({ ok: true, saved: got, autoReset });
   });
   // 확장 프로그램 설치 파일(zip) 내려받기: extension/ 폴더를 묶어 보낸다
   app.get("/api/threads/extension.zip", requireAdmin, async (req, res) => {

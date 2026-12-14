@@ -7,6 +7,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const get = (k) => chrome.storage.local.get(k);
 const set = (o) => chrome.storage.local.set(o);
 let running = false;
+let cancel = false; // "멈춤" 요청 플래그
 
 async function api(cfg, path, body) {
   const res = await fetch(cfg.server.replace(/\/+$/, "") + path, {
@@ -42,13 +43,14 @@ async function readTab(tabId) {
 
 async function run() {
   if (running) return { busy: true };
-  running = true;
+  running = true; cancel = false;
   const cfg = await get(["server", "key"]);
-  const status = { at: new Date().toISOString(), ok: 0, fail: 0, noLogin: 0, errors: [] };
+  const status = { at: new Date().toISOString(), ok: 0, fail: 0, noLogin: 0, errors: [], stopped: false };
   try {
     if (!cfg.server || !cfg.key) throw new Error("서버 주소와 키를 먼저 설정하세요(옵션).");
     const { posts } = await api(cfg, "/api/threads/ext/tasks");
     for (const p of posts) {
+      if (cancel) { status.stopped = true; break; } // 멈춤 요청 시 다음 글부터 중단
       let tabId = null;
       try {
         const tab = await chrome.tabs.create({ url: p.url, active: false });
@@ -68,6 +70,7 @@ async function run() {
       } finally {
         if (tabId != null) chrome.tabs.remove(tabId).catch(() => {});
       }
+      if (cancel) { status.stopped = true; break; } // 보고 직후에도 한 번 확인(바로 멈춤)
       await sleep(3000 + Math.random() * 4000); // 사람이 차례로 열어 보는 정도의 간격
     }
     await set({ lastRunDate: today() });
@@ -75,7 +78,7 @@ async function run() {
     status.errors.push(e.message);
     status.fail++;
   } finally {
-    running = false;
+    running = false; cancel = false;
     await set({ lastStatus: status });
   }
   return status;
@@ -94,5 +97,6 @@ chrome.runtime.onStartup.addListener(tick);
 chrome.runtime.onInstalled.addListener(tick);
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
   if (msg && msg.type === "run") { run().then(send); return true; }
+  if (msg && msg.type === "stop") { cancel = true; send({ ok: true, running }); return; }
   if (msg && msg.type === "state") { send({ running }); }
 });

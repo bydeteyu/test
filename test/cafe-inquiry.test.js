@@ -62,6 +62,15 @@ test("cafe-inquiry: 모니터/시각/키워드/답변함/권한", async () => {
     assert.strictEqual(p.data.monitor.scheduleLabel.includes("3회"), true);
     // 빈 배열이면 09:00 기본
     assert.deepStrictEqual((await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { times: [] })).data.monitor.times, ["09:00"]);
+    // 간격 반복: 00:00부터 180분 간격 → 하루 8회(00:00,03:00,...,21:00)
+    const iv = await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { intervalMin: 180, startTime: "00:00" });
+    assert.strictEqual(iv.data.monitor.intervalMin, 180);
+    assert.deepStrictEqual(iv.data.monitor.times, ["00:00", "03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00"]);
+    assert.ok(iv.data.monitor.scheduleLabel.includes("180분 간격"));
+    // 간격 해제(0) → 지정 시각 모드로 복귀
+    const off = await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { intervalMin: 0, times: ["10:00"] });
+    assert.strictEqual(off.data.monitor.intervalMin, 0);
+    assert.deepStrictEqual(off.data.monitor.times, ["10:00"]);
 
     // 키워드 추가/일괄/삭제
     await master.call("POST", "/api/cafe-inquiry/monitors/" + id + "/keywords", { keyword: "교통사고 한의원 추천" });

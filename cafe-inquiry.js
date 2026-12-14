@@ -57,6 +57,20 @@ function normTimes(v) {
   const out = [...new Set(arr.map(normTime).filter(Boolean))].sort();
   return out.length ? out.slice(0, MAX_TIMES) : ["09:00"];
 }
+// 간격(분) 정규화: 0=off(지정 시각 모드), 그 외 10~1440분.
+const normInterval = (v) => { const n = Math.floor(Number(v) || 0); return n > 0 ? Math.min(Math.max(n, 10), 1440) : 0; };
+// 실제 실행 시각 목록: 간격 반복 모드면 시작시각부터 N분 간격으로 하루치 생성, 아니면 지정 시각 목록.
+function effectiveTimes(m) {
+  const iv = normInterval(m && m.intervalMin);
+  if (iv > 0) {
+    const start = normTime(m.startTime) || "00:00";
+    let t = Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5));
+    const out = [];
+    for (let i = 0; i < 200 && t < 24 * 60; i++, t += iv) out.push(`${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
+    return out.length ? out : ["00:00"];
+  }
+  return normTimes(m && m.times);
+}
 const normDay = (v) => (VALID_DAYS.includes(String(v || "").trim().toLowerCase()) || v === "daily" ? String(v).trim().toLowerCase() : "daily");
 const resolveWebhook = (url) => (String(url || "").trim() || DEFAULT_SLACK);
 
@@ -294,11 +308,15 @@ function mount(app, { dataDir, auth } = {}) {
   const pub = (m, db) => {
     const hist = (db.history[m.id] || []);
     const last = hist[hist.length - 1] || null;
-    const times = normTimes(m.times);
+    const iv = normInterval(m.intervalMin);
+    const times = effectiveTimes(m);
+    const label = iv > 0
+      ? `${DAY_LABEL[m.scheduleDay || "daily"] || "매일"} ${normTime(m.startTime) || "00:00"}부터 ${iv}분 간격 (${times.length}회)`
+      : `${DAY_LABEL[m.scheduleDay || "daily"] || "매일"} ${times.join(", ")} (${times.length}회)`;
     return {
       id: m.id, name: m.name, keywordCount: (m.keywords || []).length,
-      times, scheduleDay: m.scheduleDay || "daily",
-      scheduleLabel: `${DAY_LABEL[m.scheduleDay || "daily"] || "매일"} ${times.join(", ")} (${times.length}회)`,
+      times, scheduleDay: m.scheduleDay || "daily", intervalMin: iv, startTime: normTime(m.startTime) || "00:00",
+      scheduleLabel: label,
       paused: !!m.paused,
       useAi: m.useAi !== false, aiActive: AI_ON && m.useAi !== false, // 실제 동작은 키가 있어야
       hasOwnWebhook: !!String(m.slackWebhookUrl || "").trim(),
@@ -322,6 +340,7 @@ function mount(app, { dataDir, auth } = {}) {
       id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), name,
       slackWebhookUrl: clean(b.slackWebhookUrl, 300), keywords: [], instruction: clean(b.instruction, 1000),
       times: normTimes(b.times), scheduleDay: normDay(b.scheduleDay),
+      intervalMin: normInterval(b.intervalMin), startTime: normTime(b.startTime) || "00:00",
       paused: false, useAi: b.useAi !== false, createdAt: new Date().toISOString(),
     };
     db.monitors.push(m);
@@ -337,6 +356,8 @@ function mount(app, { dataDir, auth } = {}) {
     if (typeof b.slackWebhookUrl === "string") m.slackWebhookUrl = clean(b.slackWebhookUrl, 300);
     if (typeof b.instruction === "string") m.instruction = clean(b.instruction, 1000);
     if (b.times !== undefined) m.times = normTimes(b.times);
+    if (b.intervalMin !== undefined) m.intervalMin = normInterval(b.intervalMin);
+    if (b.startTime !== undefined) m.startTime = normTime(b.startTime) || "00:00";
     if (b.scheduleDay !== undefined) m.scheduleDay = normDay(b.scheduleDay);
     if (typeof b.paused === "boolean") m.paused = b.paused;
     if (typeof b.useAi === "boolean") m.useAi = b.useAi;
@@ -355,7 +376,7 @@ function mount(app, { dataDir, auth } = {}) {
   app.get("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
-    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), scheduleDay: m.scheduleDay || "daily", paused: !!m.paused, useAi: m.useAi !== false, instruction: m.instruction || "", aiAvailable: !!AI_ON });
+    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), intervalMin: normInterval(m.intervalMin), startTime: normTime(m.startTime) || "00:00", scheduleDay: m.scheduleDay || "daily", paused: !!m.paused, useAi: m.useAi !== false, instruction: m.instruction || "", aiAvailable: !!AI_ON });
   });
 
   // 키워드
@@ -447,7 +468,7 @@ function mount(app, { dataDir, auth } = {}) {
       for (const m of db.monitors) {
         if (m.paused || !(m.keywords || []).length) continue;
         if (!(m.scheduleDay === "daily" || m.scheduleDay === dow)) continue;
-        const times = normTimes(m.times);
+        const times = effectiveTimes(m);
         if (!times.includes(hm)) continue;
         m.lastRuns = m.lastRuns || {};
         if (m.lastRuns[hm] === date) continue; // 오늘 이 시각엔 이미 실행함

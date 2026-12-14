@@ -133,15 +133,16 @@ function mount(app, { dataDir, auth } = {}) {
   let runningId = null;
   let progress = { done: 0, total: 0 };
 
-  // ── 키워드 하나 확인: 통합검색 → 카페글 파싱 → 최근(7일) + 문의글만 ──
-  // 7일 범위는 유지(오래된 글 제외). 골든타임 컷(120분/댓글수)은 Phase A에 본문·댓글 데이터가 없어 적용 안 함.
+  // ── 키워드 하나 확인: 통합검색 → 카페글 파싱 → 최근(7일) 카페글 반환 ──
+  // 7일 범위는 유지(오래된 글 제외). 문의글 선별은 checkMonitor에서(AI 켜짐=AI가 판단, 꺼짐=제목 패턴).
+  // counts: raw(원시 카페글) · recent(최근7일) · inq(제목에 질문신호) — 진단용.
   async function checkKeyword(keyword) {
     let lastErr = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
-        const posts = parseCafePosts(await fetchHtml(SEARCH_URL(keyword)))
-          .filter((p) => p.recent && isInquiry(p.title));
-        return { keyword, posts, error: null };
+        const all = parseCafePosts(await fetchHtml(SEARCH_URL(keyword)));
+        const recent = all.filter((p) => p.recent);
+        return { keyword, posts: recent, error: null, counts: { raw: all.length, recent: recent.length, inq: recent.filter((p) => isInquiry(p.title)).length } };
       } catch (e) {
         lastErr = e.message || "확인 실패";
         const blocked = /HTTP (403|429|5\d\d)/.test(lastErr);
@@ -149,7 +150,7 @@ function mount(app, { dataDir, auth } = {}) {
         else if (!blocked) break;
       }
     }
-    return { keyword, posts: [], error: lastErr };
+    return { keyword, posts: [], error: lastErr, counts: { raw: 0, recent: 0, inq: 0 } };
   }
 
   // 모니터 1회 확인: 키워드들을 돌며 문의글을 모아, 처음 보는 것만 슬랙으로 알린다.
@@ -157,12 +158,23 @@ function mount(app, { dataDir, auth } = {}) {
     const ranAt = kst().toISOString().slice(0, 16).replace("T", " ") + " KST";
     const kws = monitor.keywords || [];
     progress = { done: 0, total: kws.length };
+    const useAi = AI_ON && monitor.useAi !== false;
+    const MAX_PER_KW = Number(process.env.CAFE_INQUIRY_MAX_PER_KEYWORD || 20); // AI 켜졌을 때 키워드당 후보 상한
     const errors = [];
-    const byUrl = new Map(); // 이번 실행에서 모은 문의글(URL 중복 제거)
+    const keywordStats = []; // 진단: 키워드별 수집 현황
+    const byUrl = new Map(); // 이번 실행에서 모은 후보 글(URL 중복 제거)
     for (let i = 0; i < kws.length; i++) {
       const r = await checkKeyword(kws[i]);
-      if (r.error) errors.push({ keyword: kws[i], error: r.error });
-      for (const p of r.posts) if (!byUrl.has(p.link)) byUrl.set(p.link, { ...p, keyword: kws[i] });
+      if (r.error) { errors.push({ keyword: kws[i], error: r.error }); keywordStats.push({ keyword: kws[i], error: r.error, raw: 0, recent: 0, inq: 0 }); }
+      else {
+        keywordStats.push({ keyword: kws[i], ...r.counts });
+        // AI 켜짐 → 최근 카페글 전체를 후보로(문의 신호 있는 것 우선, 상한 적용) AI가 판단.
+        // AI 꺼짐 → 제목에 질문 신호 있는 글만(패턴).
+        const cand = useAi
+          ? [...r.posts].sort((a, b) => (isInquiry(b.title) ? 1 : 0) - (isInquiry(a.title) ? 1 : 0)).slice(0, MAX_PER_KW)
+          : r.posts.filter((p) => isInquiry(p.title));
+        for (const p of cand) if (!byUrl.has(p.link)) byUrl.set(p.link, { ...p, keyword: kws[i] });
+      }
       progress.done++;
       if (i < kws.length - 1) await sleep(DELAY_MS);
     }
@@ -178,7 +190,6 @@ function mount(app, { dataDir, auth } = {}) {
     for (const p of found) if (!db.seen[p.link]) db.seen[p.link] = nowIso; // 전부 "봤음"으로 기록
 
     // 2차 AI 판별: 키가 있고 모니터가 켠 경우에만, 처음 보는 글에 한해 호출(비용 절감).
-    const useAi = AI_ON && monitor.useAi !== false;
     if (useAi && fresh.length) {
       const topics = (kws || []).slice(0, 30).join(", ");
       for (const p of fresh) {
@@ -192,7 +203,7 @@ function mount(app, { dataDir, auth } = {}) {
     const summary = {
       ranAt, keywordsChecked: kws.length, aiUsed: useAi,
       found: found.length, newCount: fresh.length, passedCount: passed.length,
-      posts, errors, notified: false, notifyError: null,
+      posts, errors, keywordStats, notified: false, notifyError: null,
     };
 
     // 최종 통과한 새 글이 있으면 슬랙으로 보낸다(없으면 전송 생략, 웹 기록은 항상 남김)

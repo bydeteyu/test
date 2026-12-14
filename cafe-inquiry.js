@@ -158,7 +158,8 @@ async function aiSuggestKeywords(monitor, sampleTitles) {
     "반드시 JSON 배열(문자열)만 출력한다: [\"키워드1\",\"키워드2\", ...]. 10개 이내. 기존 키워드와 중복 제외.",
   ].join("\n");
   const user = `현재 키워드: ${kws.join(", ") || "(없음)"}\n캠페인 목적/지시: ${guide || "(없음)"}\n\n최근 발견한 카페 질문글 제목 샘플:\n${sample || "(없음)"}`;
-  const text = await aiComplete(sys, user, 1024);
+  // 추론형 모델이 생각 토큰을 많이 써 출력이 비지 않도록 넉넉히 준다(판별과 동일).
+  const text = await aiComplete(sys, user, 4096);
   const m = /\[[\s\S]*\]/.exec(text || "");
   if (!m) throw new Error(`추천 파싱 실패: ${(text || "(빈 응답)").replace(/\s+/g, " ").slice(0, 160)}`);
   let arr; try { arr = JSON.parse(m[0]); } catch { throw new Error(`추천 JSON 오류: ${m[0].slice(0, 160)}`); }

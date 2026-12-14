@@ -133,16 +133,17 @@ async function callProvider(p, system, user, maxTokens) {
 }
 
 // 1순위부터 순서대로 호출. 실패(오류·빈 응답)하면 다음 제공자(폴백)로 자동 전환.
+// 모두 실패하면 각 제공자의 사유를 합쳐서 던진다(진단용).
 async function aiComplete(system, user, maxTokens) {
-  let lastErr = null;
-  for (const p of PROVIDERS) {
+  const errs = [];
+  for (let i = 0; i < PROVIDERS.length; i++) {
     try {
-      const t = await callProvider(p, system, user, maxTokens);
+      const t = await callProvider(PROVIDERS[i], system, user, maxTokens);
       if (t && t.trim()) return t;
-      lastErr = new Error("빈 응답");
-    } catch (e) { lastErr = e; }
+      errs.push(`[${i + 1}순위] 빈 응답`);
+    } catch (e) { errs.push(`[${i + 1}순위] ${e.message || "실패"}`); }
   }
-  throw lastErr || new Error("AI 호출 실패");
+  throw new Error(errs.join(" | ") || "AI 호출 실패");
 }
 
 // 여러 글을 한 요청으로 판별. posts와 같은 순서의 [{type, relevance}] 배열을 돌려준다.

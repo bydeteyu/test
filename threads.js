@@ -265,8 +265,15 @@ function mount(app, { dataDir, schedules }) {
     running = true;
     try {
       const db = load();
-      let ok = 0, fail = 0;
-      for (const p of db.posts.filter(filter)) (await refreshPost(db, p)) ? ok++ : fail++;
+      let ok = 0, fail = 0, clearedPending = false;
+      for (const p of db.posts.filter(filter)) {
+        if (await refreshPost(db, p)) { ok++; if (p.extPending) { delete p.extPending; clearedPending = true; } } // 지정 글이 조회되면 대기 해제
+        else fail++;
+      }
+      // "확장(T) 대상"으로 지정한 글이 전부 조회되면 자동으로 "확장대상 전체"(기본값)로 되돌린다
+      if (clearedPending && !db.posts.some((x) => x.extPending)) {
+        for (const x of db.posts) { delete x.extScan; delete x.extOff; delete x.extPending; }
+      }
       save(db);
       return { ok, fail };
     } finally { running = false; }

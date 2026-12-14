@@ -220,6 +220,11 @@ test("Threads: OAuth 설정 없이 액세스 토큰만으로 연결 → 등록 �
     assert.strictEqual((await call("GET", `/api/threads?projectId=${pid}`)).data.posts[0].extScan, false); // 자동 리셋됨
     await call("POST", "/api/threads/ext-scope", { projectId: pid, reset: true }); // 기본값 복원
     assert.strictEqual((await call("GET", `/api/threads?projectId=${pid}`)).data.posts[0].extScan, false);
+    // 서버 "전체조회"로 지정 글을 읽어도(조회 완료) 자동으로 기본값으로 되돌아간다
+    assert.strictEqual((await call("POST", "/api/threads/ext-scope", { projectId: pid, postIds: [p.id] })).data.on, 1);
+    assert.strictEqual((await call("GET", `/api/threads?projectId=${pid}`)).data.posts[0].extScan, true);
+    await call("POST", "/api/threads/run", { postId: p.id });
+    assert.strictEqual((await call("GET", `/api/threads?projectId=${pid}`)).data.posts[0].extScan, false); // 서버 조회로 자동 리셋
     // 토큰 갱신: 새 토큰과 실제 만료일(expires_in)로 바뀐다
     const accId = list.accounts[0].id;
     const rf = await call("POST", `/api/threads/accounts/${accId}/refresh`);

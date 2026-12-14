@@ -119,7 +119,7 @@ body:not(.master) .master-only{display:none!important}
   <section class="card">
     <div class="row" style="justify-content:space-between;align-items:center">
       <h2>조회수 현황</h2>
-      <div class="row" style="gap:8px"><button class="primary admin-only" id="runBtn" type="button" disabled>전체조회</button><button class="admin-only master-only" id="extScopeBtn" type="button" disabled title="체크한 글만 확장 프로그램(T) 조회 대상으로 지정(연결 계정 글도 가능)">선택만 확장대상</button><button class="admin-only master-only" id="extAllBtn" type="button" title="모든 프로젝트의 확장 지정을 전부 해제(기본값: 공개 링크 글 전체)">확장대상 전체</button><button class="admin-only" id="xlsxBtn" type="button" title="현재 프로젝트 게시글을 글 주소(URL) 포함 CSV로 내려받기">엑셀 다운로드</button><button class="danger admin-only" id="delSelBtn" type="button" disabled>선택 삭제</button><span class="admin-only" id="extStatus"></span></div>
+      <div class="row" style="gap:8px"><button class="primary admin-only" id="runBtn" type="button" disabled>전체조회</button><button class="danger admin-only" id="stopBtn" type="button" hidden title="진행 중인 조회를 멈춥니다(현재 글까지만 기록)">■ 멈춤</button><button class="admin-only master-only" id="extScopeBtn" type="button" disabled title="체크한 글만 확장 프로그램(T) 조회 대상으로 지정(연결 계정 글도 가능)">선택만 확장대상</button><button class="admin-only master-only" id="extAllBtn" type="button" title="모든 프로젝트의 확장 지정을 전부 해제(기본값: 공개 링크 글 전체)">확장대상 전체</button><button class="admin-only" id="xlsxBtn" type="button" title="현재 프로젝트 게시글을 글 주소(URL) 포함 CSV로 내려받기">엑셀 다운로드</button><button class="danger admin-only" id="delSelBtn" type="button" disabled>선택 삭제</button><span class="admin-only" id="extStatus"></span></div>
     </div>
     <div class="meta" id="status"></div>
     <div id="table"></div>
@@ -217,6 +217,7 @@ function updateRunBtn() {
   b.textContent = selected.size ? `전체조회 (${selected.size})` : "전체조회";
   b.disabled = data.running || !selected.size;
   b.title = selected.size ? "" : "조회할 게시글을 먼저 체크하세요";
+  const sb = $("#stopBtn"); if (sb) sb.hidden = !data.running; // 조회 중이면 멈춤 버튼 노출(자동 기록 포함)
   const d = $("#delSelBtn");
   if (d) { d.textContent = selected.size ? `선택 삭제 (${selected.size})` : "선택 삭제"; d.disabled = !selected.size; d.title = selected.size ? "" : "삭제할 게시글을 먼저 체크하세요"; }
   const es = $("#extScopeBtn"), est = $("#extStatus");
@@ -309,9 +310,18 @@ $("#addForm").addEventListener("submit", async (e) => {
 });
 $("#runBtn").addEventListener("click", async () => {
   if (!selected.size) return;
-  $("#runBtn").disabled = true;
-  try { const r = await api("/api/threads/run", "POST", { projectId: $("#project").value, postIds: [...selected] }); flash(`조회 완료: 성공 ${r.ok}건` + (r.fail ? `, 실패 ${r.fail}건(표의 빨간 글씨 확인)` : "")); } catch (er) { flash(er.message, "err"); }
+  $("#runBtn").disabled = true; $("#runBtn").textContent = "조회 중…"; $("#stopBtn").hidden = false;
+  try {
+    const r = await api("/api/threads/run", "POST", { projectId: $("#project").value, postIds: [...selected] });
+    flash(r.stopped ? `멈췄습니다: 성공 ${r.ok}건까지 기록` + (r.fail ? `, 실패 ${r.fail}건` : "") : `조회 완료: 성공 ${r.ok}건` + (r.fail ? `, 실패 ${r.fail}건(표의 빨간 글씨 확인)` : ""));
+  } catch (er) { flash(er.message, "err"); }
+  $("#stopBtn").hidden = true; $("#stopBtn").disabled = false;
   await refresh();
+});
+$("#stopBtn").addEventListener("click", async () => {
+  $("#stopBtn").disabled = true;
+  try { const r = await api("/api/threads/stop", "POST"); flash(r.idle ? "진행 중인 조회가 없습니다." : "멈추는 중… 현재 글까지 기록하고 중단합니다.", r.idle ? "warn" : "ok"); }
+  catch (er) { flash(er.message, "err"); $("#stopBtn").disabled = false; }
 });
 $("#table").addEventListener("change", async (e) => {
   if (e.target.id === "selAll") { for (const p of data.posts) e.target.checked ? selected.add(p.id) : selected.delete(p.id); render(); }

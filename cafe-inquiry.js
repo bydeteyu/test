@@ -523,6 +523,21 @@ function mount(app, { dataDir, auth } = {}) {
     catch (e) { res.status(500).json({ error: "slack_failed", message: e.message }); }
   });
 
+  // AI 연결 테스트: 제공자(1순위·2순위)를 각각 한 번씩 호출해 정상/오류를 보고(새 글 없이도 키 점검)
+  app.post("/api/cafe-inquiry/ai-test", requireMaster, async (req, res) => {
+    if (!AI_ON) return res.status(400).json({ error: "no_ai", message: "AI 키가 설정되어야 테스트할 수 있습니다." });
+    const results = [];
+    for (let i = 0; i < PROVIDERS.length; i++) {
+      const p = PROVIDERS[i];
+      const t0 = Date.now();
+      try {
+        const txt = await callProvider(p, "너는 테스트 응답기다. 반드시 JSON 하나만: {\"ok\":true}", "ping", 512);
+        results.push({ rank: i + 1, model: p.model, ok: !!(txt && txt.trim()), ms: Date.now() - t0, sample: String(txt || "").replace(/\s+/g, " ").slice(0, 60) });
+      } catch (e) { results.push({ rank: i + 1, model: p.model, ok: false, ms: Date.now() - t0, error: String(e.message || "").slice(0, 200) }); }
+    }
+    res.json({ results });
+  });
+
   app.get("/api/cafe-inquiry/ping", requireMaster, (req, res) => res.json({ running, runningId, done: progress.done, total: progress.total }));
 
   // ── 스케줄: 매 분, 각 모니터의 "지정 시각들" 중 지금 시각과 같고 오늘 그 시각에 아직 안 돈 것을 실행 ──

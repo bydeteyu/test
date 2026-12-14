@@ -89,6 +89,7 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
       <label class="fld"><b>요일</b><select id="dDay"></select></label>
       <button id="saveSettings" class="primary" type="button">설정 저장</button>
       <button id="testSlack" type="button">슬랙 테스트</button>
+      <button id="testAi" type="button" title="AI 키(1순위·2순위)가 정상인지 바로 확인">AI 테스트</button>
     </div>
     <div style="margin-top:10px">
       <label style="display:inline-flex;gap:7px;align-items:center;font-size:.86rem;cursor:pointer">
@@ -378,6 +379,16 @@ $("#saveSettings").addEventListener("click", async () => {
 $("#testSlack").addEventListener("click", async () => {
   try { await api("/api/cafe-inquiry/monitors/" + currentId + "/test-slack", "POST"); flash("#dMsg", "슬랙으로 테스트 메시지를 보냈습니다. 채널을 확인하세요."); }
   catch (err) { flash("#dMsg", err.message, "err"); }
+});
+$("#testAi").addEventListener("click", async () => {
+  $("#testAi").disabled = true; $("#testAi").textContent = "테스트 중…";
+  try {
+    const d = await api("/api/cafe-inquiry/ai-test", "POST");
+    const txt = (d.results || []).map((r) => `${r.rank}순위(${esc(r.model || "")}) ${r.ok ? `✅ 정상 ${r.ms}ms` : `⚠️ ${esc(r.error || "실패")}`}`).join("  |  ");
+    const anyOk = (d.results || []).some((r) => r.ok);
+    flash("#dMsg", txt || "결과 없음", anyOk ? "ok" : "err");
+  } catch (err) { flash("#dMsg", err.status === 400 ? "AI 키가 설정되어야 테스트할 수 있어요." : err.message, "err"); }
+  $("#testAi").disabled = false; $("#testAi").textContent = "AI 테스트";
 });
 let pollTimer = null;
 function pollRunning() {

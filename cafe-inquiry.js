@@ -78,14 +78,20 @@ const resolveWebhook = (url) => (String(url || "").trim() || DEFAULT_SLACK);
 // 제목·카페명·우리 소재를 보고 "진짜 질문글인지"를 맥락으로 판정한다. (Phase A: 본문 없이 제목 기준)
 // 키가 없거나 꺼져 있으면 호출하지 않고 1차 결과를 그대로 쓴다(무료 폴백).
 //
-// 두 가지 제공자 지원:
-//  - Anthropic 기본(api.anthropic.com, /v1/messages)
-//  - OpenAI 호환(젠스파크 Genspark Router·OpenAI·기타): CAFE_INQUIRY_AI_BASE 를 설정하면 그쪽으로 호출
-//    예) 젠스파크 → CAFE_INQUIRY_AI_BASE=https://www.genspark.ai/api/v1
+// 제공자 지원:
+//  - Anthropic 기본(api.anthropic.com, /v1/messages): BASE 비우면
+//  - OpenAI 호환(Gemini·젠스파크 Genspark Router·OpenAI 등): CAFE_INQUIRY_AI_BASE 설정 시
+//    예) Gemini → https://generativelanguage.googleapis.com/v1beta/openai
+//        젠스파크 → https://www.genspark.ai/api/v1
 // 키: CAFE_INQUIRY_AI_KEY(권장) 또는 ANTHROPIC_API_KEY. 모델: CAFE_INQUIRY_AI_MODEL.
+//
+// 폴백(2순위): *_AI_KEY2 / *_AI_BASE2 / *_AI_MODEL2 를 설정하면, 1순위가 실패(쿼터 소진·오류·빈 응답)할 때 자동 전환.
+//   예) 1순위 Gemini 무료 → 소진되면 2순위 젠스파크.
 const AI_KEY = process.env.CAFE_INQUIRY_AI_KEY || process.env.ANTHROPIC_API_KEY || "";
 const AI_BASE = (process.env.CAFE_INQUIRY_AI_BASE || "").replace(/\/+$/, ""); // 설정 시 OpenAI 호환 모드
 const AI_MODEL = process.env.CAFE_INQUIRY_AI_MODEL || "claude-haiku-5-5"; // 분류용 저가 모델(제공자에 맞게 변경)
+const PROVIDERS = [{ key: AI_KEY, base: AI_BASE, model: AI_MODEL }];
+if (process.env.CAFE_INQUIRY_AI_KEY2) PROVIDERS.push({ key: process.env.CAFE_INQUIRY_AI_KEY2, base: (process.env.CAFE_INQUIRY_AI_BASE2 || "").replace(/\/+$/, ""), model: process.env.CAFE_INQUIRY_AI_MODEL2 || AI_MODEL });
 const AI_ON = !!AI_KEY && process.env.CAFE_INQUIRY_AI !== "off";
 const AI_TYPES = new Set(["TRUE_QUESTION", "RHETORICAL_AD", "SIMPLE_VENT"]);
 const AI_BATCH = Math.max(1, Number(process.env.CAFE_INQUIRY_AI_BATCH || 12)); // 한 요청에 묶어 판별할 글 수(비용 절감)
@@ -98,13 +104,13 @@ const AI_SYSTEM = [
   "relevance: '우리 캠페인 목적/지시'가 주어지면 그 목적에 맞춰 — 답변 댓글로 우리가 자연스럽게 도움(또는 소개)을 줄 수 있는 접점 정도. 지시가 없으면 우리 소재/키워드 기준. (0=전혀, 1=약간, 2=적합, 3=매우 적합)",
 ].join("\n");
 
-// 제공자별 호출(Anthropic 기본 / OpenAI 호환). system+user를 보내고 본문 텍스트를 돌려준다.
-async function aiComplete(system, user, maxTokens) {
-  if (AI_BASE) {
-    const r = await fetch(`${AI_BASE}/chat/completions`, {
+// 한 제공자 호출(Anthropic 기본 / OpenAI 호환). 본문 텍스트를 돌려준다.
+async function callProvider(p, system, user, maxTokens) {
+  if (p.base) {
+    const r = await fetch(`${p.base}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${AI_KEY}` },
-      body: JSON.stringify({ model: AI_MODEL, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+      headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
+      body: JSON.stringify({ model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
       signal: AbortSignal.timeout(40000),
     });
     if (!r.ok) throw new Error(`AI HTTP ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
@@ -117,13 +123,26 @@ async function aiComplete(system, user, maxTokens) {
   }
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model: AI_MODEL, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
+    headers: { "content-type": "application/json", "x-api-key": p.key, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
     signal: AbortSignal.timeout(40000),
   });
   if (!r.ok) throw new Error(`AI HTTP ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
   const data = await r.json();
   return (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+// 1순위부터 순서대로 호출. 실패(오류·빈 응답)하면 다음 제공자(폴백)로 자동 전환.
+async function aiComplete(system, user, maxTokens) {
+  let lastErr = null;
+  for (const p of PROVIDERS) {
+    try {
+      const t = await callProvider(p, system, user, maxTokens);
+      if (t && t.trim()) return t;
+      lastErr = new Error("빈 응답");
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error("AI 호출 실패");
 }
 
 // 여러 글을 한 요청으로 판별. posts와 같은 순서의 [{type, relevance}] 배열을 돌려준다.

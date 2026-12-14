@@ -214,6 +214,10 @@ test("Threads: OAuth 설정 없이 액세스 토큰만으로 연결 → 등록 �
     assert.strictEqual((await call("GET", `/api/threads?projectId=${pid}`)).data.posts[0].extScan, true);
     const tk = await (await fetch(base + "/api/threads/ext/tasks", { headers: { "X-Ext-Key": extKey } })).json();
     assert.ok(tk.posts.some((x) => x.id === p.id), "연결 계정 글이 확장 조회 대상에 포함돼야 함");
+    // 지정한 글이 확장으로 보고되면(조회 완료) 자동으로 "확장대상 전체"(기본값)로 되돌아간다
+    const rep = await (await fetch(base + "/api/threads/ext/report", { method: "POST", headers: { "Content-Type": "application/json", "X-Ext-Key": extKey }, body: JSON.stringify({ postId: p.id, views: 222 }) })).json();
+    assert.strictEqual(rep.autoReset, true);
+    assert.strictEqual((await call("GET", `/api/threads?projectId=${pid}`)).data.posts[0].extScan, false); // 자동 리셋됨
     await call("POST", "/api/threads/ext-scope", { projectId: pid, reset: true }); // 기본값 복원
     assert.strictEqual((await call("GET", `/api/threads?projectId=${pid}`)).data.posts[0].extScan, false);
     // 토큰 갱신: 새 토큰과 실제 만료일(expires_in)로 바뀐다

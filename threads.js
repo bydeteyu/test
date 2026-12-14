@@ -260,23 +260,25 @@ function mount(app, { dataDir, schedules }) {
     }
   }
   let running = false;
+  let cancelScan = false; // "멈춤" 요청 플래그
   async function runAll(filter = () => true) {
     if (running) return { busy: true };
-    running = true;
+    running = true; cancelScan = false;
     try {
       const db = load();
-      let ok = 0, fail = 0, clearedPending = false;
+      let ok = 0, fail = 0, clearedPending = false, stopped = false;
       for (const p of db.posts.filter(filter)) {
+        if (cancelScan) { stopped = true; break; } // 멈춤 요청 시 다음 글부터 중단(여기까지는 저장)
         if (await refreshPost(db, p)) { ok++; if (p.extPending) { delete p.extPending; clearedPending = true; } } // 지정 글이 조회되면 대기 해제
         else fail++;
       }
-      // "확장(T) 대상"으로 지정한 글이 전부 조회되면 자동으로 "확장대상 전체"(기본값)로 되돌린다
-      if (clearedPending && !db.posts.some((x) => x.extPending)) {
+      // "확장(T) 대상"으로 지정한 글이 전부 조회되면 자동으로 "확장대상 전체"(기본값)로 되돌린다 (중단 시엔 유지)
+      if (!stopped && clearedPending && !db.posts.some((x) => x.extPending)) {
         for (const x of db.posts) { delete x.extScan; delete x.extOff; delete x.extPending; }
       }
       save(db);
-      return { ok, fail };
-    } finally { running = false; }
+      return { ok, fail, stopped };
+    } finally { running = false; cancelScan = false; }
   }
 
   // ---- 토큰 갱신(장기 토큰은 약 60일 만료) ----
@@ -613,6 +615,13 @@ function mount(app, { dataDir, schedules }) {
     const r = await runAll((p) => (ids ? ids.has(p.id) : postId ? p.id === postId : !projectId || p.projectId === projectId));
     if (r.busy) return res.status(409).json({ error: "busy" });
     res.json(r);
+  });
+
+  // 진행 중인 조회 멈춤 (관리자 전용): 현재 글까지만 기록하고 다음부터 중단
+  app.post("/api/threads/stop", requireAdmin, (req, res) => {
+    if (!running) return res.json({ ok: false, idle: true });
+    cancelScan = true;
+    res.json({ ok: true });
   });
 
   // 매일 KST AUTO_HOUR 시 이후 첫 확인 시점에 전체 게시글 기록 + 토큰 갱신 (순위 체크와 같은 스케줄)

@@ -113,7 +113,8 @@ test("Threads: 연결 → 게시글 등록 → 조회수 기록 → 회원 권�
     await v.call("POST", "/api/login", { username: "kyobo", password: "kyobopass1" });
     assert.strictEqual((await v.call("GET", `/api/threads?projectId=${pid}`)).data.posts.length, 1);
     assert.strictEqual((await v.call("GET", `/api/threads?projectId=${pid2}`)).status, 403);
-    for (const [m, u, b] of [["POST", "/api/threads/run", { projectId: pid }], ["POST", "/api/threads/posts", { projectId: pid, url: "x" }], ["DELETE", `/api/threads/posts/${p.id}`], ["POST", `/api/threads/posts/${p.id}/favorite`, { favorite: true }], ["GET", `/api/threads/connect?projectId=${pid}`], ["GET", "/api/threads/config"], ["DELETE", "/api/threads/accounts/x"], ["GET", "/api/threads/backup.json"], ["POST", "/api/threads/import", { posts: [] }], ["GET", "/api/threads/export.csv"]]) assert.strictEqual((await v.call(m, u, b)).status, 403, `${m} ${u}`);
+    for (const [m, u, b] of [["POST", "/api/threads/run", { projectId: pid }], ["POST", "/api/threads/stop"], ["POST", "/api/threads/posts", { projectId: pid, url: "x" }], ["DELETE", `/api/threads/posts/${p.id}`], ["POST", `/api/threads/posts/${p.id}/favorite`, { favorite: true }], ["GET", `/api/threads/connect?projectId=${pid}`], ["GET", "/api/threads/config"], ["DELETE", "/api/threads/accounts/x"], ["GET", "/api/threads/backup.json"], ["POST", "/api/threads/import", { posts: [] }], ["GET", "/api/threads/export.csv"]]) assert.strictEqual((await v.call(m, u, b)).status, 403, `${m} ${u}`);
+    assert.strictEqual((await admin.call("POST", "/api/threads/stop")).data.idle, true); // 진행 중 아닐 땐 idle
     assert.strictEqual((await v.call("GET", "/threads.html")).status, 200);
     assert.strictEqual((await v.call("GET", "/home.html")).status, 200);
     // 일반 회원은 글 등록 불가

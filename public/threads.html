@@ -42,6 +42,7 @@ a.plink{color:inherit;text-decoration:none}a.plink:hover{color:var(--accent);tex
 .star.off{color:var(--border)}
 th.sortable{cursor:pointer;white-space:nowrap}th.sortable:hover{text-decoration:underline}th .arr{font-size:.72em;color:var(--ink-soft)}
 tr.fav>td{background:var(--warn-soft)}
+.acts button.copied{background:var(--good);color:#fff;border-color:var(--good)}
 tr.detail>td{background:var(--surface-2);padding:14px;text-align:left}
 .chart{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px}
 .chart h3{margin:0 0 6px;font-size:.86rem}.chart svg{width:100%;height:auto;display:block}
@@ -206,7 +207,7 @@ function render() {
     const pub = p.source === "public";
     h += `<tr class="${p.favorite ? "fav" : ""}">${admin ? `<td><input type="checkbox" data-sel="${esc(p.id)}" aria-label="조회할 게시글 선택"${selected.has(p.id) ? " checked" : ""}></td>` : ""}<td class="l"><a class="plink" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${title}</a><div class="sub">${pub ? "공개 링크" : "연결 계정"}${p.extScan ? ' · <span style="color:var(--good)">확장 대상</span>' : ""}${admin ? ` <button class="icon" data-urledit="${esc(p.id)}" title="링크 수정">✏️</button>` : ""}</div>${p.lastError ? `<div class="sub" style="color:var(--bad)">${esc(p.lastError)}</div>` : ""}</td><td>${p.createdAt ? esc(p.createdAt.slice(5, 10)) : "-"}<div class="sub">(${last ? esc(last.slice(5)) : "-"})</div></td>`;
     h += metricCell(p, "views", true) + metricCell(p, "likes") + metricCell(p, "replies") + metricCell(p, "reposts");
-    h += `<td class="act"><div class="acts">${admin ? `<button class="star${p.favorite ? "" : " off"}" data-fav="${esc(p.id)}" title="즐겨찾기">${p.favorite ? "★" : "☆"}</button><button data-move="${esc(p.id)}" title="다른 프로젝트로 복사">복사</button>` : ""}<button data-more="${esc(p.id)}">${expanded.has(p.id) ? "접기" : "차트"}</button></div></td></tr>`;
+    h += `<td class="act"><div class="acts">${admin ? `<button class="star${p.favorite ? "" : " off"}" data-fav="${esc(p.id)}" title="즐겨찾기">${p.favorite ? "★" : "☆"}</button><button class="${p.copied ? "copied" : ""}" data-move="${esc(p.id)}" title="${p.copied ? "이미 복사한 글입니다 (클릭: 다시 복사 / 표시 해제)" : "다른 프로젝트로 복사"}">${p.copied ? "✓ 복사됨" : "복사"}</button>` : ""}<button data-more="${esc(p.id)}">${expanded.has(p.id) ? "접기" : "차트"}</button></div></td></tr>`;
     if (expanded.has(p.id)) h += `<tr class="detail"><td colspan="${admin ? 8 : 7}"><div class="chart"><h3>누적 조회수 · 일별 조회수 증가</h3>${chart(p)}</div></td></tr>`;
   }
   $("#table").innerHTML = h + "</tbody></table></div>";
@@ -318,7 +319,12 @@ $("#table").addEventListener("change", async (e) => {
   else if (e.target.dataset.moveto) {
     const id = e.target.dataset.moveto, pid = e.target.value;
     if (!pid) return render();
-    try { await api("/api/threads/posts/" + id + "/copy", "POST", { projectId: pid }); flash("다른 프로젝트로 복사했습니다(원본은 그대로 유지됩니다)."); await refresh(); }
+    if (pid === "__reset__") { // 복사 표시(✓) 해제
+      try { await api("/api/threads/posts/" + id + "/copied", "POST", { copied: false }); flash("복사 표시를 해제했습니다."); await refresh(); }
+      catch (er) { flash(er.message, "err"); render(); }
+      return;
+    }
+    try { await api("/api/threads/posts/" + id + "/copy", "POST", { projectId: pid }); flash("다른 프로젝트로 복사했습니다(원본은 복사됨으로 표시됩니다)."); await refresh(); }
     catch (er) { flash(er.message, "err"); render(); }
   }
 });
@@ -336,10 +342,12 @@ $("#table").addEventListener("click", async (e) => {
   }
   const move = e.target.dataset.move;
   if (move) {
-    const cur = (data.posts.find((p) => p.id === move) || {}).projectId;
+    const post = data.posts.find((p) => p.id === move) || {};
+    const cur = post.projectId;
     const opts = projectsList.filter((p) => p.id !== cur).map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
-    if (!opts) { flash("복사할 다른 프로젝트가 없습니다.", "warn"); return; }
-    e.target.outerHTML = `<select data-moveto="${esc(move)}"><option value="">복사할 프로젝트…</option>${opts}</select>`;
+    const resetOpt = post.copied ? `<option value="__reset__">— 복사 표시 해제 —</option>` : "";
+    if (!opts && !resetOpt) { flash("복사할 다른 프로젝트가 없습니다.", "warn"); return; }
+    e.target.outerHTML = `<select data-moveto="${esc(move)}"><option value="">복사할 프로젝트…</option>${opts}${resetOpt}</select>`;
     return;
   }
   const fav = e.target.dataset.fav;

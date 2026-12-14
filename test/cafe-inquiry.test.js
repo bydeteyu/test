@@ -80,6 +80,9 @@ test("cafe-inquiry: 모니터/시각/키워드/답변함/권한", async () => {
     await master.call("DELETE", "/api/cafe-inquiry/monitors/" + id + "/keywords/" + encodeURIComponent("교통사고 한방"));
     assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/" + id + "/keywords")).data.keywords.length, 3);
 
+    // AI 키워드 추천: AI 키 없으면 400
+    assert.strictEqual((await master.call("POST", "/api/cafe-inquiry/monitors/" + id + "/suggest-keywords")).status, 400);
+
     // 답변함 표시(URL 전역) 토글 + 기록 응답에 answered 포함
     const link = "https://cafe.naver.com/abc/123";
     await master.call("POST", "/api/cafe-inquiry/monitors/" + id + "/answered", { link });

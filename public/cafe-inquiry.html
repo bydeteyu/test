@@ -136,10 +136,15 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
         <input name="keyword" placeholder="키워드 추가 (예: 산후조리 한의원 추천)" maxlength="100" style="flex:1 1 240px">
         <button type="submit">추가</button>
         <button type="button" id="bulkBtn">여러 개 한번에</button>
+        <button type="button" id="suggestBtn" title="최근 발견한 글과 캠페인 목적을 분석해 추가 키워드를 추천합니다(AI)">✨ AI 키워드 추천</button>
       </form>
       <div id="bulkWrap" hidden style="margin-top:8px">
         <textarea id="bulkInput" rows="3" placeholder="쉼표(,)나 줄바꿈으로 구분해 여러 키워드를 붙여넣으세요" style="width:100%"></textarea>
         <button type="button" id="bulkAdd" class="primary" style="margin-top:6px">일괄 추가</button>
+      </div>
+      <div id="suggestWrap" hidden style="margin-top:8px">
+        <div class="row" style="justify-content:space-between"><span class="meta" id="suggestMsg">추천 키워드 (클릭하면 추가)</span><button type="button" id="suggestAddAll" class="primary" style="font-size:.78rem;padding:4px 10px">모두 추가</button></div>
+        <div class="chips" id="suggestChips" style="margin-top:6px"></div>
       </div>
       </div>
     </div>
@@ -253,6 +258,7 @@ async function openDetail(id) {
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
   if (m.running) pollRunning();
   $("#kwBody").hidden = true; $("#kwArrow").textContent = "▸";
+  $("#suggestWrap").hidden = true; $("#bulkWrap").hidden = true;
   try {
     const d = await api("/api/cafe-inquiry/monitors/" + id);
     $("#dWebhook").value = d.slackWebhookUrl || "";
@@ -420,6 +426,30 @@ $("#bulkAdd").addEventListener("click", async () => {
 $("#kwChips").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-rmkw]"); if (!b) return;
   try { const d = await api("/api/cafe-inquiry/monitors/" + currentId + "/keywords/" + encodeURIComponent(b.dataset.rmkw), "DELETE"); renderKeywords(d.keywords); loadMonitors(); } catch (err) { alert(err.message); }
+});
+
+// AI 키워드 추천
+let suggestList = [];
+function renderSuggest() {
+  $("#suggestWrap").hidden = !suggestList.length;
+  $("#suggestChips").innerHTML = suggestList.map((k) => `<span class="chip" style="cursor:pointer" data-addkw="${esc(k)}">+ ${esc(k)}</span>`).join("");
+}
+$("#suggestBtn").addEventListener("click", async () => {
+  $("#suggestBtn").disabled = true; $("#suggestBtn").textContent = "분석 중…";
+  try { const d = await api("/api/cafe-inquiry/monitors/" + currentId + "/suggest-keywords", "POST"); suggestList = d.suggestions || []; renderSuggest(); if (!suggestList.length) flash("#dMsg", "추천할 새 키워드가 없습니다. 먼저 '지금 확인'으로 글을 모아보세요.", "warn"); }
+  catch (err) { flash("#dMsg", err.status === 400 ? "AI 키가 설정되어야 추천을 쓸 수 있어요." : err.message, "err"); }
+  $("#suggestBtn").disabled = false; $("#suggestBtn").textContent = "✨ AI 키워드 추천";
+});
+$("#suggestChips").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-addkw]"); if (!b) return;
+  const kw = b.dataset.addkw;
+  try { const d = await api("/api/cafe-inquiry/monitors/" + currentId + "/keywords", "POST", { keyword: kw }); renderKeywords(d.keywords); loadMonitors(); suggestList = suggestList.filter((k) => k !== kw); renderSuggest(); }
+  catch (err) { alert(err.message); }
+});
+$("#suggestAddAll").addEventListener("click", async () => {
+  if (!suggestList.length) return;
+  try { const d = await api("/api/cafe-inquiry/monitors/" + currentId + "/keywords/bulk", "POST", { keywords: suggestList.join("\n") }); renderKeywords(d.keywords); loadMonitors(); suggestList = []; renderSuggest(); flash("#dMsg", "추천 키워드를 모두 추가했습니다."); }
+  catch (err) { alert(err.message); }
 });
 
 loadMonitors().catch(() => {});

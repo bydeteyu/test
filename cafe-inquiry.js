@@ -146,6 +146,26 @@ async function aiClassifyBatch(posts, topics, guide) {
 // 최종 통과 기준: 진짜 질문 + 접점 2점 이상. (AI 오류 시엔 놓치지 않도록 통과 처리)
 const aiPassed = (ai) => !ai || !!ai.error || (ai.type === "TRUE_QUESTION" && ai.relevance >= 2);
 
+// 발견한 글 + 현재 키워드 + 캠페인 목적을 보고 추가/확장 검색 키워드를 추천한다.
+async function aiSuggestKeywords(monitor, sampleTitles) {
+  const kws = (monitor.keywords || []);
+  const guide = String(monitor.instruction || "").trim();
+  const sample = (sampleTitles || []).slice(0, 30).map((t, i) => `${i + 1}. ${t}`).join("\n");
+  const sys = [
+    "너는 네이버 카페에서 '우리가 답변 댓글로 자연스럽게 도울 만한 질문글'을 더 많이 찾기 위한 검색 키워드를 추천하는 도우미다.",
+    "사람들이 실제로 검색하거나 카페 글 제목에 쓸 법한 2~5어절 구절로 추천해라(너무 일반적인 한 단어 지양).",
+    "캠페인 목적이 있으면 그 목적에 맞는 니즈·상황어 위주로.",
+    "반드시 JSON 배열(문자열)만 출력한다: [\"키워드1\",\"키워드2\", ...]. 10개 이내. 기존 키워드와 중복 제외.",
+  ].join("\n");
+  const user = `현재 키워드: ${kws.join(", ") || "(없음)"}\n캠페인 목적/지시: ${guide || "(없음)"}\n\n최근 발견한 카페 질문글 제목 샘플:\n${sample || "(없음)"}`;
+  const text = await aiComplete(sys, user, 1024);
+  const m = /\[[\s\S]*\]/.exec(text || "");
+  if (!m) throw new Error(`추천 파싱 실패: ${(text || "(빈 응답)").replace(/\s+/g, " ").slice(0, 160)}`);
+  let arr; try { arr = JSON.parse(m[0]); } catch { throw new Error(`추천 JSON 오류: ${m[0].slice(0, 160)}`); }
+  const have = new Set(kws.map((s) => s.trim()));
+  return [...new Set((Array.isArray(arr) ? arr : []).map((s) => String(s || "").trim()).filter((s) => s && s.length <= 100 && !have.has(s)))].slice(0, 15);
+}
+
 function mount(app, { dataDir, auth } = {}) {
   // 아직 정식 서비스 전이라 마스터 계정에게만 노출(일반 관리자 포함 차단)
   const requireMaster = auth && auth.requireMaster ? auth.requireMaster : (req, res, next) => (req.user && (req.user.master || req.user.open) ? next() : res.status(403).json({ error: "forbidden", message: "마스터 계정만 접근할 수 있습니다." }));
@@ -414,6 +434,19 @@ function mount(app, { dataDir, auth } = {}) {
     m.keywords = (m.keywords || []).filter((k) => k !== req.params.kw);
     save(db);
     res.json({ keywords: m.keywords });
+  });
+
+  // AI 키워드 추천: 최근 발견 글 + 목적 + 현재 키워드를 분석해 추가 검색어를 제안
+  app.post("/api/cafe-inquiry/monitors/:id/suggest-keywords", requireMaster, async (req, res) => {
+    if (!AI_ON) return res.status(400).json({ error: "no_ai", message: "AI 키가 설정되어야 키워드를 추천할 수 있습니다." });
+    const db = load();
+    const m = find(db, req.params.id);
+    if (!m) return res.status(404).json({ error: "not_found" });
+    const hist = db.history[m.id] || [];
+    const titles = [];
+    for (let i = hist.length - 1; i >= 0 && titles.length < 40; i--) for (const p of (hist[i].posts || [])) if (p.title) titles.push(p.title); // 최근 실행부터 제목 수집
+    try { res.json({ suggestions: await aiSuggestKeywords(m, titles) }); }
+    catch (e) { res.status(500).json({ error: "ai_failed", message: e.message || "추천 실패" }); }
   });
 
   // 지금 확인(백그라운드) + 기록 + 슬랙 테스트

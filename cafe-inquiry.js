@@ -74,44 +74,54 @@ const AI_BASE = (process.env.CAFE_INQUIRY_AI_BASE || "").replace(/\/+$/, ""); //
 const AI_MODEL = process.env.CAFE_INQUIRY_AI_MODEL || "claude-haiku-5-5"; // 분류용 저가 모델(제공자에 맞게 변경)
 const AI_ON = !!AI_KEY && process.env.CAFE_INQUIRY_AI !== "off";
 const AI_TYPES = new Set(["TRUE_QUESTION", "RHETORICAL_AD", "SIMPLE_VENT"]);
+const AI_BATCH = Math.max(1, Number(process.env.CAFE_INQUIRY_AI_BATCH || 12)); // 한 요청에 묶어 판별할 글 수(비용 절감)
+// 여러 글을 한 번에 판별 → JSON 배열로 응답. 요청 수(=비용)를 크게 줄인다.
 const AI_SYSTEM = [
   "너는 네이버 카페 글이 '실제로 도움을 구하는 질문글'인지 판별하는 분류기다.",
-  "반드시 JSON 하나만 출력한다. 형식: {\"type\":\"TRUE_QUESTION|RHETORICAL_AD|SIMPLE_VENT\",\"relevance\":0}",
+  "입력으로 번호가 매겨진 글 목록과 우리 소재/키워드가 주어진다. 각 글을 분류해라.",
+  "반드시 JSON 배열 하나만 출력한다. 형식: [{\"i\":1,\"type\":\"TRUE_QUESTION|RHETORICAL_AD|SIMPLE_VENT\",\"relevance\":0}, ...] — 모든 번호를 빠짐없이 포함.",
   "type 의미 — TRUE_QUESTION: 진짜 궁금해서 묻는 질문/추천 요청. RHETORICAL_AD: 질문을 가장한 홍보·바이럴·업체 글. SIMPLE_VENT: 질문이 아닌 단순 후기·푸념·일기.",
   "relevance: 우리 소재/키워드로 자연스럽게 답변해 줄 수 있는 접점 정도 (0=전혀, 1=약간, 2=적합, 3=매우 적합).",
 ].join("\n");
 
-const pickJson = (text) => { const m = /\{[\s\S]*\}/.exec(text || ""); if (!m) throw new Error("AI 응답 파싱 실패"); return JSON.parse(m[0]); };
-
-async function aiClassify(post, topics) {
-  const user = `우리 소재/키워드: ${topics}\n\n[카페] ${post.cafe || "-"}\n[제목] ${post.title}`;
-  let j;
+// 제공자별 호출(Anthropic 기본 / OpenAI 호환). system+user를 보내고 본문 텍스트를 돌려준다.
+async function aiComplete(system, user, maxTokens) {
   if (AI_BASE) {
-    // OpenAI 호환 (젠스파크 Genspark Router 등)
     const r = await fetch(`${AI_BASE}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${AI_KEY}` },
-      body: JSON.stringify({ model: AI_MODEL, max_tokens: 512, messages: [{ role: "system", content: AI_SYSTEM }, { role: "user", content: user }] }),
-      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({ model: AI_MODEL, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+      signal: AbortSignal.timeout(30000),
     });
     if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
     const data = await r.json();
-    j = pickJson(((data.choices || [])[0] || {}).message?.content || "");
-  } else {
-    // Anthropic 기본
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: AI_MODEL, max_tokens: 512, system: AI_SYSTEM, messages: [{ role: "user", content: user }] }),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
-    const data = await r.json();
-    j = pickJson((data.content || []).filter((b) => b.type === "text").map((b) => b.text).join(""));
+    return ((data.choices || [])[0] || {}).message?.content || "";
   }
-  const type = AI_TYPES.has(j.type) ? j.type : "SIMPLE_VENT";
-  const relevance = Math.max(0, Math.min(3, Number(j.relevance) || 0));
-  return { type, relevance };
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: AI_MODEL, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
+  const data = await r.json();
+  return (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+}
+
+// 여러 글을 한 요청으로 판별. posts와 같은 순서의 [{type, relevance}] 배열을 돌려준다.
+async function aiClassifyBatch(posts, topics) {
+  const list = posts.map((p, i) => `${i + 1}. [카페]${p.cafe || "-"} [제목]${p.title}`).join("\n");
+  const user = `우리 소재/키워드: ${topics}\n\n아래 글들을 번호별로 분류해 JSON 배열로만 답해라.\n${list}`;
+  const text = await aiComplete(AI_SYSTEM, user, Math.min(4096, 128 + posts.length * 40));
+  const m = /\[[\s\S]*\]/.exec(text || "");
+  if (!m) throw new Error("AI 응답 파싱 실패");
+  const arr = JSON.parse(m[0]);
+  const byI = new Map();
+  for (const o of (Array.isArray(arr) ? arr : [])) {
+    const i = Number(o && o.i);
+    if (i >= 1) byI.set(i, { type: AI_TYPES.has(o.type) ? o.type : "SIMPLE_VENT", relevance: Math.max(0, Math.min(3, Number(o.relevance) || 0)) });
+  }
+  return posts.map((_, idx) => byI.get(idx + 1) || { type: "SIMPLE_VENT", relevance: 0 });
 }
 // 최종 통과 기준: 진짜 질문 + 접점 2점 이상. (AI 오류 시엔 놓치지 않도록 통과 처리)
 const aiPassed = (ai) => !ai || !!ai.error || (ai.type === "TRUE_QUESTION" && ai.relevance >= 2);
@@ -216,9 +226,10 @@ function mount(app, { dataDir, auth } = {}) {
     // 2차 AI 판별: 키가 있고 모니터가 켠 경우에만, 처음 보는 글에 한해 호출(비용 절감).
     if (useAi && fresh.length) {
       const topics = (kws || []).slice(0, 30).join(", ");
-      for (const p of fresh) {
-        try { p.ai = await aiClassify(p, topics); }
-        catch (e) { p.ai = { error: e.message || "AI 판별 실패" }; } // 실패해도 글은 통과(놓치지 않기)
+      for (let i = 0; i < fresh.length; i += AI_BATCH) { // 여러 글을 한 요청으로 묶어 판별(비용 절감)
+        const batch = fresh.slice(i, i + AI_BATCH);
+        try { const verdicts = await aiClassifyBatch(batch, topics); batch.forEach((p, j) => { p.ai = verdicts[j]; }); }
+        catch (e) { batch.forEach((p) => { p.ai = { error: e.message || "AI 판별 실패" }; }); } // 실패해도 글은 통과
       }
     }
     // 최종 통과: AI 켜짐 → 진짜 질문+접점2↑(또는 AI오류), AI 꺼짐 → 새 글 전부

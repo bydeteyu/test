@@ -247,9 +247,17 @@ function renderResults(run) {
     ? `발견 ${run.found}건 · 새 ${run.newCount}건 · AI통과 ${run.passedCount}건 (${esc(run.ranAt)})`
     : `발견한 문의글 ${run.found}건 (새 ${run.newCount}건 · ${esc(run.ranAt)})`;
   $("#resultTitle").textContent = title;
-  if (!posts.length) { v.innerHTML = '<div class="meta">이번 확인에서 문의글을 찾지 못했습니다.</div>'; return; }
+  // 진단: 키워드별 수집 현황(원시→최근→문의) + 에러. 0건일 때 원인 파악용.
+  let diag = "";
+  if (Array.isArray(run.keywordStats) && run.keywordStats.length) {
+    const rows = run.keywordStats.map((s) => s.error
+      ? `<div style="color:var(--bad)">⚠️ ${esc(s.keyword)} — ${esc(s.error)}</div>`
+      : `<div>🔎 ${esc(s.keyword)} — 카페글 ${s.raw}건 · 최근7일 ${s.recent}건 · 질문신호 ${s.inq}건</div>`).join("");
+    diag = `<details style="margin:6px 0 10px"${posts.length ? "" : " open"}><summary class="meta" style="cursor:pointer">진단: 키워드별 수집 현황</summary><div class="meta" style="margin-top:4px;line-height:1.6">${rows}</div></details>`;
+  }
+  if (!posts.length) { v.innerHTML = diag + '<div class="meta">이번 확인에서 문의글을 찾지 못했습니다. 위 "진단"을 펼쳐 원인을 확인하세요(카페글 0건=네이버 차단/주소, 최근 0건=오래된 글, 질문신호 0건=제목에 질문어 없음).</div>'; return; }
   const AIV = { TRUE_QUESTION: ["✅ 질문", "on"], RHETORICAL_AD: ["🚫 광고성", "off"], SIMPLE_VENT: ["💬 푸념", "off"] };
-  v.innerHTML = posts.map((p) => {
+  v.innerHTML = diag + posts.map((p) => {
     const an = !!answeredSet[p.link];
     const meta = [];
     if (p.cafe) meta.push(esc(p.cafe));

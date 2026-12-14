@@ -107,11 +107,14 @@ const AI_SYSTEM = [
 // 한 제공자 호출(Anthropic 기본 / OpenAI 호환). 본문 텍스트를 돌려준다.
 async function callProvider(p, system, user, maxTokens) {
   if (p.base) {
+    const body = { model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
+    // Gemini(추론형)는 생각하느라 느려 타임아웃나므로 추론 수준을 낮춘다(OpenAI 호환 reasoning_effort).
+    if (/generativelanguage\.googleapis\.com/.test(p.base)) body.reasoning_effort = process.env.CAFE_INQUIRY_GEMINI_EFFORT || "low";
     const r = await fetch(`${p.base}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
-      body: JSON.stringify({ model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-      signal: AbortSignal.timeout(40000),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(45000),
     });
     if (!r.ok) throw new Error(`AI HTTP ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
     const data = await r.json();

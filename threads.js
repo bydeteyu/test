@@ -316,7 +316,7 @@ function mount(app, { dataDir, schedules }) {
     res.json({
       configured: configured(),
       accounts: onlyMine ? [] : db.accounts.filter((a) => !pid || a.projectId === pid).map(publicAccount),
-      posts: (() => { const explicit = anyExplicitScan(db); return db.posts.filter((p) => (!pid || p.projectId === pid) && (!onlyMine || p.createdBy === req.user.username)).map((p) => { const { id, projectId, url, text, postedAt, history, lastError, source, extAt, createdAt, favorite } = p; return { id, projectId, url, text: isJunkText(text) ? "" : text, postedAt, source: source || "api", extAt: extAt || null, history: history || {}, lastError: lastError || null, createdAt: createdAt || null, favorite: !!favorite, extScan: scanTarget(p, explicit) }; }); })(),
+      posts: (() => { const explicit = anyExplicitScan(db); return db.posts.filter((p) => (!pid || p.projectId === pid) && (!onlyMine || p.createdBy === req.user.username)).map((p) => { const { id, projectId, url, text, postedAt, history, lastError, source, extAt, createdAt, favorite, copied } = p; return { id, projectId, url, text: isJunkText(text) ? "" : text, postedAt, source: source || "api", extAt: extAt || null, history: history || {}, lastError: lastError || null, createdAt: createdAt || null, favorite: !!favorite, copied: !!copied, extScan: scanTarget(p, explicit) }; }); })(),
       running,
       lastAutoDate: db.meta.lastAutoDate || null,
     });
@@ -484,10 +484,21 @@ function mount(app, { dataDir, schedules }) {
     if (!pid) return res.status(400).json({ error: "invalid_input", message: "복사할 프로젝트를 지정하세요." });
     if (pid === p.projectId) return res.status(400).json({ error: "invalid_input", message: "같은 프로젝트입니다." });
     if (db.posts.some((x) => x.projectId === pid && x.shortcode === p.shortcode)) return res.status(409).json({ error: "exists", message: "해당 프로젝트에 이미 등록된 게시글입니다." });
-    const copy = { ...p, id: crypto.randomUUID(), projectId: pid, favorite: false, history: { ...(p.history || {}) }, createdAt: new Date().toISOString(), createdBy: req.user.username };
+    const copy = { ...p, id: crypto.randomUUID(), projectId: pid, favorite: false, copied: false, history: { ...(p.history || {}) }, createdAt: new Date().toISOString(), createdBy: req.user.username };
     db.posts.push(copy);
+    p.copied = true; // 원본에 "복사함" 표시(두 계정 모두 보이도록 저장) — 중복 복사 방지
     save(db);
-    res.status(201).json({ id: copy.id, projectId: pid });
+    res.status(201).json({ id: copy.id, projectId: pid, copied: true });
+  });
+
+  // "복사함" 표시 수동 토글(관리자 전용) — 잘못 표시됐을 때 해제용
+  app.post("/api/threads/posts/:id/copied", requireAdmin, (req, res) => {
+    const db = load();
+    const p = db.posts.find((x) => x.id === req.params.id);
+    if (!p) return res.status(404).json({ error: "not_found" });
+    p.copied = !!(req.body || {}).copied;
+    save(db);
+    res.json({ ok: true, copied: p.copied });
   });
 
   app.delete("/api/threads/posts/:id", requireAdmin, (req, res) => {

@@ -151,6 +151,12 @@ test("Threads: 연결 → 게시글 등록 → 조회수 기록 → 회원 권�
     assert.ok((await admin.call("GET", `/api/threads?projectId=${pid2}`)).data.posts.some((x) => x.id === cp.data.id));
     assert.strictEqual((await ag.call("GET", `/api/threads?projectId=${pid}`)).data.posts.length, 1); // 대행사는 원본 그대로 봄
     assert.strictEqual((await admin.call("POST", `/api/threads/posts/${agPostId}/copy`, { projectId: pid2 })).status, 409); // 중복 복사 불가
+    // 복사하면 원본에 "복사됨" 표시가 저장되고(두 계정 공통), 수동 해제도 된다
+    assert.strictEqual(cp.data.copied, true);
+    assert.strictEqual((await admin.call("GET", `/api/threads?projectId=${pid}`)).data.posts.find((x) => x.id === agPostId).copied, true);
+    assert.strictEqual((await ag.call("GET", `/api/threads?projectId=${pid}`)).data.posts.find((x) => x.id === agPostId).copied, true); // 대행사도 동일하게 봄
+    assert.strictEqual((await admin.call("POST", `/api/threads/posts/${agPostId}/copied`, { copied: false })).data.copied, false);
+    assert.strictEqual((await admin.call("GET", `/api/threads?projectId=${pid}`)).data.posts.find((x) => x.id === agPostId).copied, false);
 
     // 관리자: 링크 수정(url) → url·shortcode 갱신
     assert.strictEqual((await admin.call("PATCH", `/api/threads/posts/${agPostId}`, { url: "https://example.com/x" })).status, 400); // 잘못된 주소

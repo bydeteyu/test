@@ -15,7 +15,19 @@ const { fetchHtml } = require("./rank-tracker/core");
 const INQUIRY_RE = /(추천|문의|여쭤|여쭙|질문|어디(?:가|서|에|로|야|를)?|어느|어떤|어때요?|괜찮(?:나요|을까|은가|은지)|있나요|있을까|있는\s*곳|하는\s*곳|잘\s*하는|잘하는곳|알려\s*주|가르쳐\s*주|궁금|고민|찾고\s*있|찾습니다|찾아요|해보신\s*분|받아보신\s*분|다녀오신|가보신|후기\s*(?:좀|있)|좋을까요?|좋은\s*곳|어떨까요?|비교|\bvs\b|부탁\s*드|해\s*주실\s*분|도와\s*주세요|조언|정보\s*(?:좀|공유)|\?)/i;
 const isInquiry = (title) => INQUIRY_RE.test(String(title || ""));
 
-const SEARCH_URL = (kw) => `https://search.naver.com/search.naver?query=${encodeURIComponent(kw)}`;
+// 수집 소스: 카페 전용 검색(최신순)을 먼저, 안 나오면 통합검색으로 폴백한다.
+// 넓은 주제어는 통합검색엔 카페 글이 거의 안 떠서(뉴스·지식백과 위주), 카페탭이 훨씬 많이 잡는다.
+// CAFE_INQUIRY_SEARCH_URL 에 "%q" 포함 템플릿을 주면 그 URL을 1순위로 쓴다(필요 시 파라미터 교체용).
+function searchUrls(kw) {
+  const q = encodeURIComponent(kw);
+  const list = [];
+  const custom = process.env.CAFE_INQUIRY_SEARCH_URL;
+  if (custom && custom.includes("%q")) list.push(custom.replace(/%q/g, q));
+  list.push(`https://search.naver.com/search.naver?ssc=tab.cafe.all&query=${q}&sort=1`); // 카페탭 · 최신순
+  list.push(`https://search.naver.com/search.naver?where=article&query=${q}&sort=1&t=0`); // 카페글 검색(구형) · 최신순
+  list.push(`https://search.naver.com/search.naver?query=${q}`);                           // 통합검색(폴백)
+  return list;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_ATTEMPTS = Number(process.env.CAFE_INQUIRY_ATTEMPTS || 3);  // 키워드당 최대 시도
 const RETRY_MS = Number(process.env.CAFE_INQUIRY_RETRY_MS || 8000);   // 403/429 후 재시도 대기
@@ -133,24 +145,36 @@ function mount(app, { dataDir, auth } = {}) {
   let runningId = null;
   let progress = { done: 0, total: 0 };
 
-  // ── 키워드 하나 확인: 통합검색 → 카페글 파싱 → 최근(7일) 카페글 반환 ──
-  // 7일 범위는 유지(오래된 글 제외). 문의글 선별은 checkMonitor에서(AI 켜짐=AI가 판단, 꺼짐=제목 패턴).
-  // counts: raw(원시 카페글) · recent(최근7일) · inq(제목에 질문신호) — 진단용.
-  async function checkKeyword(keyword) {
+  // 한 URL을 재시도(차단 백오프)하며 카페글을 파싱한다.
+  async function fetchPosts(url) {
     let lastErr = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      try {
-        const all = parseCafePosts(await fetchHtml(SEARCH_URL(keyword)));
-        const recent = all.filter((p) => p.recent);
-        return { keyword, posts: recent, error: null, counts: { raw: all.length, recent: recent.length, inq: recent.filter((p) => isInquiry(p.title)).length } };
-      } catch (e) {
+      try { return { posts: parseCafePosts(await fetchHtml(url)), error: null }; }
+      catch (e) {
         lastErr = e.message || "확인 실패";
         const blocked = /HTTP (403|429|5\d\d)/.test(lastErr);
         if (attempt < MAX_ATTEMPTS && blocked) await sleep(RETRY_MS);
-        else if (!blocked) break;
+        else break; // 차단류 아니면 바로 포기
       }
     }
-    return { keyword, posts: [], error: lastErr, counts: { raw: 0, recent: 0, inq: 0 } };
+    return { posts: [], error: lastErr };
+  }
+
+  // ── 키워드 하나 확인: 카페탭(최신순) → 통합검색 순서로, 카페글이 나오는 첫 소스를 쓴다 ──
+  // 7일 범위는 유지(오래된 글 제외). 문의글 선별은 checkMonitor에서(AI 켜짐=AI가 판단, 꺼짐=제목 패턴).
+  // counts: raw(원시 카페글) · recent(최근7일) · inq(제목에 질문신호) — 진단용.
+  async function checkKeyword(keyword) {
+    const urls = searchUrls(keyword);
+    let all = [], lastErr = null;
+    for (let i = 0; i < urls.length; i++) {
+      const r = await fetchPosts(urls[i]);
+      if (r.error) lastErr = r.error;
+      if (r.posts.length) { all = r.posts; lastErr = null; break; } // 카페글이 나온 첫 소스 채택
+      if (i < urls.length - 1) await sleep(DELAY_MS); // 다음 소스로 넘어가기 전 지연
+    }
+    // 대상: 최근(7일) 또는 날짜 미상(최신순 소스라 대개 새 글)인 글. 날짜 파싱 실패로 전부 탈락하는 걸 방지.
+    const kept = all.filter((p) => p.recent || !p.date);
+    return { keyword, posts: kept, error: all.length ? null : lastErr, counts: { raw: all.length, recent: kept.length, inq: kept.filter((p) => isInquiry(p.title)).length } };
   }
 
   // 모니터 1회 확인: 키워드들을 돌며 문의글을 모아, 처음 보는 것만 슬랙으로 알린다.

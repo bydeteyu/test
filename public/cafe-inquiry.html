@@ -252,10 +252,10 @@ function renderResults(run) {
   if (Array.isArray(run.keywordStats) && run.keywordStats.length) {
     const rows = run.keywordStats.map((s) => s.error
       ? `<div style="color:var(--bad)">⚠️ ${esc(s.keyword)} — ${esc(s.error)}</div>`
-      : `<div>🔎 ${esc(s.keyword)} — 카페글 ${s.raw}건 · 최근7일 ${s.recent}건 · 질문신호 ${s.inq}건</div>`).join("");
+      : `<div>🔎 ${esc(s.keyword)} — 카페글 ${s.raw}건 · 대상(최근) ${s.recent}건 · 질문신호 ${s.inq}건</div>`).join("");
     diag = `<details style="margin:6px 0 10px"${posts.length ? "" : " open"}><summary class="meta" style="cursor:pointer">진단: 키워드별 수집 현황</summary><div class="meta" style="margin-top:4px;line-height:1.6">${rows}</div></details>`;
   }
-  if (!posts.length) { v.innerHTML = diag + '<div class="meta">이번 확인에서 문의글을 찾지 못했습니다. 위 "진단"을 펼쳐 원인을 확인하세요(카페글 0건=네이버 차단/주소, 최근 0건=오래된 글, 질문신호 0건=제목에 질문어 없음).</div>'; return; }
+  if (!posts.length) { v.innerHTML = diag + '<div class="meta">이번 확인에서 문의글을 찾지 못했습니다. 위 "진단"을 펼쳐 원인을 확인하세요(카페글 0건=카페 검색에 글 없음/차단, 대상 0건=오래된 글만, 질문신호 0건=제목에 질문어 없음).</div>'; return; }
   const AIV = { TRUE_QUESTION: ["✅ 질문", "on"], RHETORICAL_AD: ["🚫 광고성", "off"], SIMPLE_VENT: ["💬 푸념", "off"] };
   v.innerHTML = diag + posts.map((p) => {
     const an = !!answeredSet[p.link];

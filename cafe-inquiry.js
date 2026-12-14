@@ -105,7 +105,7 @@ const AI_SYSTEM = [
 ].join("\n");
 
 // 한 제공자 호출(Anthropic 기본 / OpenAI 호환). 본문 텍스트를 돌려준다.
-async function callProvider(p, system, user, maxTokens) {
+async function callProvider(p, system, user, maxTokens, timeoutMs = 45000) {
   if (p.base) {
     const body = { model: p.model, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
     // Gemini(추론형)는 생각하느라 느려 타임아웃나므로 추론 수준을 낮춘다(OpenAI 호환 reasoning_effort).
@@ -114,7 +114,7 @@ async function callProvider(p, system, user, maxTokens) {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!r.ok) throw new Error(`AI HTTP ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
     const data = await r.json();
@@ -128,7 +128,7 @@ async function callProvider(p, system, user, maxTokens) {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": p.key, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({ model: p.model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] }),
-    signal: AbortSignal.timeout(40000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!r.ok) throw new Error(`AI HTTP ${r.status}: ${(await r.text().catch(() => "")).slice(0, 200)}`);
   const data = await r.json();
@@ -531,7 +531,7 @@ function mount(app, { dataDir, auth } = {}) {
       const p = PROVIDERS[i];
       const t0 = Date.now();
       try {
-        const txt = await callProvider(p, "너는 테스트 응답기다. 반드시 JSON 하나만: {\"ok\":true}", "ping", 512);
+        const txt = await callProvider(p, "너는 테스트 응답기다. 반드시 JSON 하나만: {\"ok\":true}", "ping", 512, 12000);
         results.push({ rank: i + 1, model: p.model, ok: !!(txt && txt.trim()), ms: Date.now() - t0, sample: String(txt || "").replace(/\s+/g, " ").slice(0, 60) });
       } catch (e) { results.push({ rank: i + 1, model: p.model, ok: false, ms: Date.now() - t0, error: String(e.message || "").slice(0, 200) }); }
     }

@@ -97,6 +97,10 @@ label.fld{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(-
       </label>
       <div class="meta" id="aiStatus" style="margin-top:3px"></div>
     </div>
+    <label class="fld" style="margin-top:10px"><b>추가 지시 (이 캠페인 목적 · AI 판별 기준)</b>
+      <textarea id="dGuide" rows="2" maxlength="1000" placeholder="예: 답변 댓글로 '교보라플 독감미니보험'을 자연스럽게 소개할 수 있는 글이면 접점을 높게. 보험 가입·보장·보험료 고민 글 우선, 단순 증상/치료 질문은 접점 낮게." style="width:100%"></textarea>
+      <span class="meta">AI가 켜져 있을 때, 이 내용을 기준으로 "접점 점수"를 매깁니다. 비워두면 키워드 기준으로 판별합니다.</span>
+    </label>
 
     <div style="margin-top:14px">
       <b style="font-size:.84rem">실행 시각 <span class="meta" id="timesCount"></span></b>
@@ -217,7 +221,7 @@ async function openDetail(id) {
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
   if (m.running) pollRunning();
   $("#kwBody").hidden = true; $("#kwArrow").textContent = "▸";
-  try { const d = await api("/api/cafe-inquiry/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; curTimes = (d.times || []).slice(); renderTimes(); renderKeywords(d.keywords); $("#dUseAi").checked = d.useAi !== false; } catch {}
+  try { const d = await api("/api/cafe-inquiry/monitors/" + id); $("#dWebhook").value = d.slackWebhookUrl || ""; curTimes = (d.times || []).slice(); renderTimes(); renderKeywords(d.keywords); $("#dUseAi").checked = d.useAi !== false; $("#dGuide").value = d.instruction || ""; } catch {}
   $("#aiStatus").innerHTML = aiAvailable
     ? (m.aiActive ? '✅ AI 판별이 켜져 있습니다.' : '사용하려면 체크 후 저장하세요.')
     : '⚠️ 서버에 AI 키가 없어 지금은 1차(패턴)만 동작합니다. Railway 환경변수에 키(Anthropic 또는 젠스파크 등 OpenAI 호환)를 설정하면 바로 켜집니다.';
@@ -307,7 +311,7 @@ $("#addTimeBtn").addEventListener("click", () => { const t = $("#addTime").value
 $("#timesChips").addEventListener("click", (e) => { const b = e.target.closest("[data-rmtime]"); if (!b) return; curTimes = curTimes.filter((t) => t !== b.dataset.rmtime); renderTimes(); });
 
 $("#saveSettings").addEventListener("click", async () => {
-  const body = { slackWebhookUrl: $("#dWebhook").value.trim(), times: curTimes, scheduleDay: $("#dDay").value, useAi: $("#dUseAi").checked };
+  const body = { slackWebhookUrl: $("#dWebhook").value.trim(), times: curTimes, scheduleDay: $("#dDay").value, useAi: $("#dUseAi").checked, instruction: $("#dGuide").value.trim() };
   try { await api("/api/cafe-inquiry/monitors/" + currentId, "PATCH", body); flash("#dMsg", "설정을 저장했습니다. (웹훅은 보안상 저장 후 목록에 표시되지 않습니다)"); await loadMonitors(); }
   catch (err) { flash("#dMsg", err.message, "err"); }
 });

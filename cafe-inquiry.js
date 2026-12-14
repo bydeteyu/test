@@ -78,10 +78,10 @@ const AI_BATCH = Math.max(1, Number(process.env.CAFE_INQUIRY_AI_BATCH || 12)); /
 // 여러 글을 한 번에 판별 → JSON 배열로 응답. 요청 수(=비용)를 크게 줄인다.
 const AI_SYSTEM = [
   "너는 네이버 카페 글이 '실제로 도움을 구하는 질문글'인지 판별하는 분류기다.",
-  "입력으로 번호가 매겨진 글 목록과 우리 소재/키워드가 주어진다. 각 글을 분류해라.",
+  "입력으로 번호가 매겨진 글 목록, 우리 소재/키워드, 그리고 (있으면) 우리 캠페인 목적/지시가 주어진다. 각 글을 분류해라.",
   "반드시 JSON 배열 하나만 출력한다. 형식: [{\"i\":1,\"type\":\"TRUE_QUESTION|RHETORICAL_AD|SIMPLE_VENT\",\"relevance\":0}, ...] — 모든 번호를 빠짐없이 포함.",
   "type 의미 — TRUE_QUESTION: 진짜 궁금해서 묻는 질문/추천 요청. RHETORICAL_AD: 질문을 가장한 홍보·바이럴·업체 글. SIMPLE_VENT: 질문이 아닌 단순 후기·푸념·일기.",
-  "relevance: 우리 소재/키워드로 자연스럽게 답변해 줄 수 있는 접점 정도 (0=전혀, 1=약간, 2=적합, 3=매우 적합).",
+  "relevance: '우리 캠페인 목적/지시'가 주어지면 그 목적에 맞춰 — 답변 댓글로 우리가 자연스럽게 도움(또는 소개)을 줄 수 있는 접점 정도. 지시가 없으면 우리 소재/키워드 기준. (0=전혀, 1=약간, 2=적합, 3=매우 적합)",
 ].join("\n");
 
 // 제공자별 호출(Anthropic 기본 / OpenAI 호환). system+user를 보내고 본문 텍스트를 돌려준다.
@@ -109,9 +109,10 @@ async function aiComplete(system, user, maxTokens) {
 }
 
 // 여러 글을 한 요청으로 판별. posts와 같은 순서의 [{type, relevance}] 배열을 돌려준다.
-async function aiClassifyBatch(posts, topics) {
+async function aiClassifyBatch(posts, topics, guide) {
   const list = posts.map((p, i) => `${i + 1}. [카페]${p.cafe || "-"} [제목]${p.title}`).join("\n");
-  const user = `우리 소재/키워드: ${topics}\n\n아래 글들을 번호별로 분류해 JSON 배열로만 답해라.\n${list}`;
+  const goal = String(guide || "").trim() ? `우리 캠페인 목적/지시: ${String(guide).trim()}\n` : "";
+  const user = `우리 소재/키워드: ${topics}\n${goal}\n아래 글들을 번호별로 분류해 JSON 배열로만 답해라.\n${list}`;
   const text = await aiComplete(AI_SYSTEM, user, Math.min(4096, 128 + posts.length * 40));
   const m = /\[[\s\S]*\]/.exec(text || "");
   if (!m) throw new Error("AI 응답 파싱 실패");
@@ -226,9 +227,10 @@ function mount(app, { dataDir, auth } = {}) {
     // 2차 AI 판별: 키가 있고 모니터가 켠 경우에만, 처음 보는 글에 한해 호출(비용 절감).
     if (useAi && fresh.length) {
       const topics = (kws || []).slice(0, 30).join(", ");
+      const guide = monitor.instruction || "";
       for (let i = 0; i < fresh.length; i += AI_BATCH) { // 여러 글을 한 요청으로 묶어 판별(비용 절감)
         const batch = fresh.slice(i, i + AI_BATCH);
-        try { const verdicts = await aiClassifyBatch(batch, topics); batch.forEach((p, j) => { p.ai = verdicts[j]; }); }
+        try { const verdicts = await aiClassifyBatch(batch, topics, guide); batch.forEach((p, j) => { p.ai = verdicts[j]; }); }
         catch (e) { batch.forEach((p) => { p.ai = { error: e.message || "AI 판별 실패" }; }); } // 실패해도 글은 통과
       }
     }
@@ -312,7 +314,7 @@ function mount(app, { dataDir, auth } = {}) {
     const db = load();
     const m = {
       id: crypto.randomUUID().replace(/-/g, "").slice(0, 12), name,
-      slackWebhookUrl: clean(b.slackWebhookUrl, 300), keywords: [],
+      slackWebhookUrl: clean(b.slackWebhookUrl, 300), keywords: [], instruction: clean(b.instruction, 1000),
       times: normTimes(b.times), scheduleDay: normDay(b.scheduleDay),
       paused: false, useAi: b.useAi !== false, createdAt: new Date().toISOString(),
     };
@@ -327,6 +329,7 @@ function mount(app, { dataDir, auth } = {}) {
     const b = req.body || {};
     if (typeof b.name === "string" && b.name.trim()) m.name = clean(b.name, 80);
     if (typeof b.slackWebhookUrl === "string") m.slackWebhookUrl = clean(b.slackWebhookUrl, 300);
+    if (typeof b.instruction === "string") m.instruction = clean(b.instruction, 1000);
     if (b.times !== undefined) m.times = normTimes(b.times);
     if (b.scheduleDay !== undefined) m.scheduleDay = normDay(b.scheduleDay);
     if (typeof b.paused === "boolean") m.paused = b.paused;
@@ -346,7 +349,7 @@ function mount(app, { dataDir, auth } = {}) {
   app.get("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
-    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), scheduleDay: m.scheduleDay || "daily", paused: !!m.paused, useAi: m.useAi !== false, aiAvailable: !!AI_ON });
+    res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), scheduleDay: m.scheduleDay || "daily", paused: !!m.paused, useAi: m.useAi !== false, instruction: m.instruction || "", aiAvailable: !!AI_ON });
   });
 
   // 키워드

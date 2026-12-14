@@ -81,6 +81,9 @@ test("cafe-inquiry: 모니터/시각/키워드/답변함/권한", async () => {
     // 상세는 웹훅 값을 돌려줘야 함(칸 채우기용)
     await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { slackWebhookUrl: "https://hooks.slack.com/services/x" });
     assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/" + id)).data.slackWebhookUrl, "https://hooks.slack.com/services/x");
+    // 추가 지시(캠페인 목적) 저장/조회 — AI 판별 기준으로 쓰임
+    await master.call("PATCH", "/api/cafe-inquiry/monitors/" + id, { instruction: "교보라플 독감미니보험을 자연스럽게 소개할 수 있는 글 우선" });
+    assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors/" + id)).data.instruction, "교보라플 독감미니보험을 자연스럽게 소개할 수 있는 글 우선");
 
     // 키워드 없으면 실행 거부 아님(지금은 키워드 3개라 409/busy 아님) — 키워드 0개 모니터로 400 확인
     const empty = await master.call("POST", "/api/cafe-inquiry/monitors", { name: "빈모니터" });

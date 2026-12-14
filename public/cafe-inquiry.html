@@ -180,6 +180,7 @@ let monitors = [];
 let curTimes = [];       // 수정 중 모니터의 실행 시각(편집용)
 let answeredSet = {};
 let aiAvailable = false;  // 서버에 AI 키가 설정돼 있는지
+let kwExpanded = false;   // 검색 키워드 섹션 펼침 상태(키워드 추가/삭제해도 유지)
 
 // 30분 단위 시각 옵션(이미 추가된 시각은 제외)
 function addTimeOptions() {
@@ -257,7 +258,7 @@ async function openDetail(id) {
   $("#runBtn").disabled = m.running;
   $("#runBtn").textContent = m.running ? "확인 중…" : "지금 확인";
   if (m.running) pollRunning();
-  $("#kwBody").hidden = true; $("#kwArrow").textContent = "▸";
+  $("#kwBody").hidden = !kwExpanded; $("#kwArrow").textContent = kwExpanded ? "▾" : "▸"; // 펼침 상태 유지(키워드 클릭해도 안 접힘)
   $("#suggestWrap").hidden = true; $("#bulkWrap").hidden = true;
   try {
     const d = await api("/api/cafe-inquiry/monitors/" + id);
@@ -355,7 +356,7 @@ async function monClick(e) {
 $("#monActive").addEventListener("click", monClick);
 $("#monPaused").addEventListener("click", monClick);
 $("#pausedBtn").addEventListener("click", () => { pausedExpanded = !pausedExpanded; const n = monitors.filter((m) => m.paused).length; $("#monPaused").hidden = !pausedExpanded; $("#pausedBtn").textContent = `${pausedExpanded ? "▾" : "▸"} 중지된 모니터 ${n}개 ${pausedExpanded ? "숨기기" : "보기"}`; });
-$("#kwToggle").addEventListener("click", () => { const h = $("#kwBody").hidden; $("#kwBody").hidden = !h; $("#kwArrow").textContent = h ? "▾" : "▸"; });
+$("#kwToggle").addEventListener("click", () => { kwExpanded = !kwExpanded; $("#kwBody").hidden = !kwExpanded; $("#kwArrow").textContent = kwExpanded ? "▾" : "▸"; });
 
 // 실행 시각 추가/삭제(편집만, 저장은 "설정 저장"으로)
 $("#addTimeBtn").addEventListener("click", () => { const t = $("#addTime").value; if (t && !curTimes.includes(t)) { curTimes.push(t); renderTimes(); } });

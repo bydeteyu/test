@@ -51,8 +51,15 @@ const resolveWebhook = (url) => (String(url || "").trim() || DEFAULT_SLACK);
 // ── 2차 AI 의도 판별 (1차 룰 통과 + 처음 보는 글만 호출) ──
 // 제목·카페명·우리 소재를 보고 "진짜 질문글인지"를 맥락으로 판정한다. (Phase A: 본문 없이 제목 기준)
 // 키가 없거나 꺼져 있으면 호출하지 않고 1차 결과를 그대로 쓴다(무료 폴백).
-const AI_KEY = process.env.ANTHROPIC_API_KEY || "";
-const AI_MODEL = process.env.CAFE_INQUIRY_AI_MODEL || "claude-haiku-5-5"; // 분류용 최저가 모델
+//
+// 두 가지 제공자 지원:
+//  - Anthropic 기본(api.anthropic.com, /v1/messages)
+//  - OpenAI 호환(젠스파크 Genspark Router·OpenAI·기타): CAFE_INQUIRY_AI_BASE 를 설정하면 그쪽으로 호출
+//    예) 젠스파크 → CAFE_INQUIRY_AI_BASE=https://www.genspark.ai/api/v1
+// 키: CAFE_INQUIRY_AI_KEY(권장) 또는 ANTHROPIC_API_KEY. 모델: CAFE_INQUIRY_AI_MODEL.
+const AI_KEY = process.env.CAFE_INQUIRY_AI_KEY || process.env.ANTHROPIC_API_KEY || "";
+const AI_BASE = (process.env.CAFE_INQUIRY_AI_BASE || "").replace(/\/+$/, ""); // 설정 시 OpenAI 호환 모드
+const AI_MODEL = process.env.CAFE_INQUIRY_AI_MODEL || "claude-haiku-5-5"; // 분류용 저가 모델(제공자에 맞게 변경)
 const AI_ON = !!AI_KEY && process.env.CAFE_INQUIRY_AI !== "off";
 const AI_TYPES = new Set(["TRUE_QUESTION", "RHETORICAL_AD", "SIMPLE_VENT"]);
 const AI_SYSTEM = [
@@ -62,20 +69,34 @@ const AI_SYSTEM = [
   "relevance: 우리 소재/키워드로 자연스럽게 답변해 줄 수 있는 접점 정도 (0=전혀, 1=약간, 2=적합, 3=매우 적합).",
 ].join("\n");
 
+const pickJson = (text) => { const m = /\{[\s\S]*\}/.exec(text || ""); if (!m) throw new Error("AI 응답 파싱 실패"); return JSON.parse(m[0]); };
+
 async function aiClassify(post, topics) {
   const user = `우리 소재/키워드: ${topics}\n\n[카페] ${post.cafe || "-"}\n[제목] ${post.title}`;
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model: AI_MODEL, max_tokens: 512, system: AI_SYSTEM, messages: [{ role: "user", content: user }] }),
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
-  const data = await r.json();
-  const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
-  const m = /\{[\s\S]*\}/.exec(text);
-  if (!m) throw new Error("AI 응답 파싱 실패");
-  const j = JSON.parse(m[0]);
+  let j;
+  if (AI_BASE) {
+    // OpenAI 호환 (젠스파크 Genspark Router 등)
+    const r = await fetch(`${AI_BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${AI_KEY}` },
+      body: JSON.stringify({ model: AI_MODEL, max_tokens: 512, messages: [{ role: "system", content: AI_SYSTEM }, { role: "user", content: user }] }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
+    const data = await r.json();
+    j = pickJson(((data.choices || [])[0] || {}).message?.content || "");
+  } else {
+    // Anthropic 기본
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: AI_MODEL, max_tokens: 512, system: AI_SYSTEM, messages: [{ role: "user", content: user }] }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!r.ok) throw new Error(`AI HTTP ${r.status}`);
+    const data = await r.json();
+    j = pickJson((data.content || []).filter((b) => b.type === "text").map((b) => b.text).join(""));
+  }
   const type = AI_TYPES.has(j.type) ? j.type : "SIMPLE_VENT";
   const relevance = Math.max(0, Math.min(3, Number(j.relevance) || 0));
   return { type, relevance };

@@ -132,13 +132,21 @@ async function callProvider(p, system, user, maxTokens) {
   return (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }
 
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+// 한 제공자를 호출하되, 일시 오류(429 한도/5xx/타임아웃)면 한 번 재시도.
+async function tryProvider(p, system, user, maxTokens) {
+  for (let a = 1; a <= 2; a++) {
+    try { return await callProvider(p, system, user, maxTokens); }
+    catch (e) { const msg = e.message || ""; if (a < 2 && /HTTP (429|5\d\d)|timeout|aborted|fetch failed|ETIMEDOUT/i.test(msg)) { await sleepMs(1500); continue; } throw e; }
+  }
+}
 // 1순위부터 순서대로 호출. 실패(오류·빈 응답)하면 다음 제공자(폴백)로 자동 전환.
 // 모두 실패하면 각 제공자의 사유를 합쳐서 던진다(진단용).
 async function aiComplete(system, user, maxTokens) {
   const errs = [];
   for (let i = 0; i < PROVIDERS.length; i++) {
     try {
-      const t = await callProvider(PROVIDERS[i], system, user, maxTokens);
+      const t = await tryProvider(PROVIDERS[i], system, user, maxTokens);
       if (t && t.trim()) return t;
       errs.push(`[${i + 1}순위] 빈 응답`);
     } catch (e) { errs.push(`[${i + 1}순위] ${e.message || "실패"}`); }
@@ -288,10 +296,12 @@ function mount(app, { dataDir, auth } = {}) {
     if (useAi && fresh.length) {
       const topics = (kws || []).slice(0, 30).join(", ");
       const guide = monitor.instruction || "";
+      const AI_GAP = Number(process.env.CAFE_INQUIRY_AI_GAP_MS || 800); // 배치 사이 지연(무료 한도 완화)
       for (let i = 0; i < fresh.length; i += AI_BATCH) { // 여러 글을 한 요청으로 묶어 판별(비용 절감)
         const batch = fresh.slice(i, i + AI_BATCH);
         try { const verdicts = await aiClassifyBatch(batch, topics, guide); batch.forEach((p, j) => { p.ai = verdicts[j]; }); }
         catch (e) { batch.forEach((p) => { p.ai = { error: e.message || "AI 판별 실패" }; }); } // 실패해도 글은 통과
+        if (i + AI_BATCH < fresh.length) await sleepMs(AI_GAP);
       }
     }
     // 최종 통과: AI 켜짐 → 진짜 질문+접점2↑(또는 AI오류), AI 꺼짐 → 새 글 전부

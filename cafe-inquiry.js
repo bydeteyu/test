@@ -199,8 +199,8 @@ async function aiSuggestKeywords(monitor, sampleTitles) {
 }
 
 function mount(app, { dataDir, auth } = {}) {
-  // 아직 정식 서비스 전이라 마스터 계정에게만 노출(일반 관리자 포함 차단)
-  const requireMaster = auth && auth.requireMaster ? auth.requireMaster : (req, res, next) => (req.user && (req.user.master || req.user.open) ? next() : res.status(403).json({ error: "forbidden", message: "마스터 계정만 접근할 수 있습니다." }));
+  // 관리자(admin)·마스터에게 노출(회원/뷰어 차단). 마스터도 role이 admin이라 함께 통과.
+  const requireAdmin = (req, res, next) => (req.user && req.user.role === "admin" ? next() : res.status(403).json({ error: "forbidden" }));
   const file = path.join(dataDir || ".", "cafe-inquiry.json");
   const MAX_HISTORY = 20;
 
@@ -380,12 +380,12 @@ function mount(app, { dataDir, auth } = {}) {
     };
   };
 
-  // ── API (마스터 전용) ──
-  app.get("/api/cafe-inquiry/monitors", requireMaster, (req, res) => {
+  // ── API (관리자·마스터) ──
+  app.get("/api/cafe-inquiry/monitors", requireAdmin, (req, res) => {
     const db = load();
     res.json({ monitors: db.monitors.map((m) => pub(m, db)), running, aiAvailable: !!AI_ON });
   });
-  app.post("/api/cafe-inquiry/monitors", requireMaster, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors", requireAdmin, (req, res) => {
     const b = req.body || {};
     const name = clean(b.name, 80);
     if (!name) return res.status(400).json({ error: "invalid_input", message: "모니터 이름을 입력하세요." });
@@ -401,7 +401,7 @@ function mount(app, { dataDir, auth } = {}) {
     save(db);
     res.status(201).json({ monitor: pub(m, db) });
   });
-  app.patch("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
+  app.patch("/api/cafe-inquiry/monitors/:id", requireAdmin, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -418,7 +418,7 @@ function mount(app, { dataDir, auth } = {}) {
     save(db);
     res.json({ monitor: pub(m, db) });
   });
-  app.delete("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
+  app.delete("/api/cafe-inquiry/monitors/:id", requireAdmin, (req, res) => {
     const db = load();
     db.monitors = db.monitors.filter((m) => m.id !== req.params.id);
     delete db.history[req.params.id];
@@ -427,19 +427,19 @@ function mount(app, { dataDir, auth } = {}) {
   });
 
   // 모니터 1개 상세(웹훅 URL 포함 — 수정 화면 칸 채우기용)
-  app.get("/api/cafe-inquiry/monitors/:id", requireMaster, (req, res) => {
+  app.get("/api/cafe-inquiry/monitors/:id", requireAdmin, (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
     res.json({ id: m.id, name: m.name, slackWebhookUrl: m.slackWebhookUrl || "", keywords: m.keywords || [], times: normTimes(m.times), intervalMin: normInterval(m.intervalMin), startTime: normTime(m.startTime) || "00:00", scheduleDay: m.scheduleDay || "daily", paused: !!m.paused, useAi: m.useAi !== false, instruction: m.instruction || "", aiAvailable: !!AI_ON });
   });
 
   // 키워드
-  app.get("/api/cafe-inquiry/monitors/:id/keywords", requireMaster, (req, res) => {
+  app.get("/api/cafe-inquiry/monitors/:id/keywords", requireAdmin, (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
     res.json({ keywords: m.keywords || [] });
   });
-  app.post("/api/cafe-inquiry/monitors/:id/keywords", requireMaster, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/keywords", requireAdmin, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -450,7 +450,7 @@ function mount(app, { dataDir, auth } = {}) {
     save(db);
     res.json({ keywords: m.keywords });
   });
-  app.post("/api/cafe-inquiry/monitors/:id/keywords/bulk", requireMaster, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/keywords/bulk", requireAdmin, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -461,7 +461,7 @@ function mount(app, { dataDir, auth } = {}) {
     save(db);
     res.json({ keywords: m.keywords });
   });
-  app.delete("/api/cafe-inquiry/monitors/:id/keywords/:kw", requireMaster, (req, res) => {
+  app.delete("/api/cafe-inquiry/monitors/:id/keywords/:kw", requireAdmin, (req, res) => {
     const db = load();
     const m = find(db, req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -471,7 +471,7 @@ function mount(app, { dataDir, auth } = {}) {
   });
 
   // AI 키워드 추천: 최근 발견 글 + 목적 + 현재 키워드를 분석해 추가 검색어를 제안
-  app.post("/api/cafe-inquiry/monitors/:id/suggest-keywords", requireMaster, async (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/suggest-keywords", requireAdmin, async (req, res) => {
     if (!AI_ON) return res.status(400).json({ error: "no_ai", message: "AI 키가 설정되어야 키워드를 추천할 수 있습니다." });
     const db = load();
     const m = find(db, req.params.id);
@@ -484,7 +484,7 @@ function mount(app, { dataDir, auth } = {}) {
   });
 
   // 지금 확인(백그라운드) + 기록 + 슬랙 테스트
-  app.post("/api/cafe-inquiry/monitors/:id/run", requireMaster, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/run", requireAdmin, (req, res) => {
     if (running) return res.status(409).json({ error: "busy" });
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
@@ -492,13 +492,13 @@ function mount(app, { dataDir, auth } = {}) {
     runNow(req.params.id).catch((e) => console.error("[cafe-inquiry] run failed:", e.message));
     res.json({ started: m.keywords.length });
   });
-  app.get("/api/cafe-inquiry/monitors/:id/history", requireMaster, (req, res) => {
+  app.get("/api/cafe-inquiry/monitors/:id/history", requireAdmin, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
     res.json({ history: (db.history[req.params.id] || []).slice().reverse(), answered: db.answered });
   });
   // 문의글 "답변함" 표시(URL 전역). { link, answered:true/false }
-  app.post("/api/cafe-inquiry/monitors/:id/answered", requireMaster, (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/answered", requireAdmin, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
     const link = String((req.body || {}).link || "").trim();
@@ -507,14 +507,14 @@ function mount(app, { dataDir, auth } = {}) {
     save(db);
     res.json({ ok: true });
   });
-  app.delete("/api/cafe-inquiry/monitors/:id/history", requireMaster, (req, res) => {
+  app.delete("/api/cafe-inquiry/monitors/:id/history", requireAdmin, (req, res) => {
     const db = load();
     if (!find(db, req.params.id)) return res.status(404).json({ error: "not_found" });
     db.history[req.params.id] = [];
     save(db);
     res.json({ ok: true });
   });
-  app.post("/api/cafe-inquiry/monitors/:id/test-slack", requireMaster, async (req, res) => {
+  app.post("/api/cafe-inquiry/monitors/:id/test-slack", requireAdmin, async (req, res) => {
     const m = find(load(), req.params.id);
     if (!m) return res.status(404).json({ error: "not_found" });
     const webhook = resolveWebhook(m.slackWebhookUrl);
@@ -524,7 +524,7 @@ function mount(app, { dataDir, auth } = {}) {
   });
 
   // AI 연결 테스트: 제공자(1순위·2순위)를 각각 한 번씩 호출해 정상/오류를 보고(새 글 없이도 키 점검)
-  app.post("/api/cafe-inquiry/ai-test", requireMaster, async (req, res) => {
+  app.post("/api/cafe-inquiry/ai-test", requireAdmin, async (req, res) => {
     if (!AI_ON) return res.status(400).json({ error: "no_ai", message: "AI 키가 설정되어야 테스트할 수 있습니다." });
     const results = [];
     for (let i = 0; i < PROVIDERS.length; i++) {
@@ -538,7 +538,7 @@ function mount(app, { dataDir, auth } = {}) {
     res.json({ results });
   });
 
-  app.get("/api/cafe-inquiry/ping", requireMaster, (req, res) => res.json({ running, runningId, done: progress.done, total: progress.total }));
+  app.get("/api/cafe-inquiry/ping", requireAdmin, (req, res) => res.json({ running, runningId, done: progress.done, total: progress.total }));
 
   // ── 스케줄: 매 분, 각 모니터의 "지정 시각들" 중 지금 시각과 같고 오늘 그 시각에 아직 안 돈 것을 실행 ──
   if (process.env.CAFE_INQUIRY_AUTO !== "off") {

@@ -37,8 +37,8 @@ test("cafe-inquiry: 모니터/시각/키워드/답변함/권한", async () => {
     assert.strictEqual((await anon.call("GET", "/api/cafe-inquiry/monitors")).status, 401); // 비로그인 차단
     assert.strictEqual((await admin.call("POST", "/api/login", { username: "admin", password: "adminpass123" })).status, 200);
     assert.strictEqual((await master.call("POST", "/api/login", { username: "master", password: "masterpass123" })).status, 200);
-    // 마스터 전용: 일반 관리자는 차단(403)
-    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors")).status, 403);
+    // 관리자·마스터 모두 접근 가능(회원/비로그인은 차단)
+    assert.strictEqual((await admin.call("GET", "/api/cafe-inquiry/monitors")).status, 200);
     assert.strictEqual((await master.call("GET", "/api/cafe-inquiry/monitors")).status, 200);
 
     // 생성: 이름 필수, 기본 시각은 지정값 정규화

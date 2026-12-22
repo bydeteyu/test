@@ -24,27 +24,27 @@ test("업체 관리: 충전/차감으로 잔액 계산 + 회원 차단", async (
     assert.strictEqual(add.data.partner.rates.length, 2);
     assert.strictEqual(add.data.partner.balance, 0);
 
-    // 충전 50만원(세금계산서 발행) → 잔액 500000, 부가세 10% 기록
-    assert.strictEqual((await admin.call("POST", `/api/partners/${id}/entries`, { type: "topup", amount: 500000, label: "선금 충전", vat: true })).data.balance, 500000);
+    // 충전 55만원(세금계산서 발행, 부가세 포함가) → 잔액 550000, 포함된 부가세 = 550000/11 = 50000
+    assert.strictEqual((await admin.call("POST", `/api/partners/${id}/entries`, { type: "topup", amount: 550000, label: "선금 충전", vat: true })).data.balance, 550000);
     const topup = (await admin.call("GET", "/api/partners")).data.partners[0].entries.find((e) => e.type === "topup");
     assert.strictEqual(topup.vat, true);
-    assert.strictEqual(topup.vatAmount, 50000); // 부가세는 잔액에 반영 안 됨(기록만)
+    assert.strictEqual(topup.vatAmount, 50000); // 금액은 부가세 포함가 → 부가세 = 금액/11 (잔액은 포함가 그대로)
     // 내역에서 부가세 발행 여부 토글(발행 ↔ 미발행)
     const off = await admin.call("PATCH", `/api/partners/${id}/entries/${topup.id}`, { vat: false });
     assert.strictEqual(off.data.entry.vat, false);
     assert.strictEqual(off.data.entry.vatAmount, 0);
-    assert.strictEqual(off.data.balance, 500000); // 잔액 불변
+    assert.strictEqual(off.data.balance, 550000); // 잔액 불변
     assert.strictEqual((await admin.call("PATCH", `/api/partners/${id}/entries/${topup.id}`, { vat: true })).data.entry.vatAmount, 50000);
     // 차감: 스레드 발행 3건 3만원
-    assert.strictEqual((await admin.call("POST", `/api/partners/${id}/entries`, { type: "charge", amount: 30000, label: "스레드 발행 3건" })).data.balance, 470000);
+    assert.strictEqual((await admin.call("POST", `/api/partners/${id}/entries`, { type: "charge", amount: 30000, label: "스레드 발행 3건" })).data.balance, 520000);
     // 금액 0 이하 거부
     assert.strictEqual((await admin.call("POST", `/api/partners/${id}/entries`, { type: "charge", amount: 0 })).status, 400);
     // 잔액보다 큰 차감도 허용(마이너스)
-    assert.strictEqual((await admin.call("POST", `/api/partners/${id}/entries`, { type: "charge", amount: 600000, label: "대량 발행" })).data.balance, -130000);
+    assert.strictEqual((await admin.call("POST", `/api/partners/${id}/entries`, { type: "charge", amount: 600000, label: "대량 발행" })).data.balance, -80000);
 
     const list = await admin.call("GET", "/api/partners");
     const p = list.data.partners.find((x) => x.id === id);
-    assert.strictEqual(p.balance, -130000);
+    assert.strictEqual(p.balance, -80000);
     assert.strictEqual(p.entries.length, 3);
     assert.strictEqual(p.entries[0].date.length, 10); // 날짜 자동 채움
 
@@ -54,7 +54,7 @@ test("업체 관리: 충전/차감으로 잔액 계산 + 회원 차단", async (
 
     // 내역 삭제 → 잔액 복원
     const eid = p.entries.find((e) => e.amount === 600000).id;
-    assert.strictEqual((await admin.call("DELETE", `/api/partners/${id}/entries/${eid}`)).data.balance, 470000);
+    assert.strictEqual((await admin.call("DELETE", `/api/partners/${id}/entries/${eid}`)).data.balance, 520000);
 
     // 업체 삭제
     assert.strictEqual((await admin.call("DELETE", `/api/partners/${id}`)).data.removed, 1);

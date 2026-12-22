@@ -75,7 +75,7 @@ function mount(app, { dataDir } = {}) {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || "")) ? b.date : today();
     const label = clean(b.label, 80) || (type === "topup" ? "선금 충전" : "차감");
     const vat = !!b.vat; // 세금계산서(부가세) 발행 여부 — 주로 충전에 사용
-    const vatAmount = vat ? Math.round(amount * 0.1) : 0; // 부가세 10%(참고용). 잔액에는 공급가액(amount)만 반영
+    const vatAmount = vat ? Math.round(amount / 11) : 0; // 금액은 부가세 포함가 → 부가세 = 금액/11 (공급가액 = 금액 - 부가세)
     const e = { id: crypto.randomUUID(), type, date, label, amount, vat, vatAmount, note: clean(b.note, 300), createdAt: new Date().toISOString() };
     (p.entries ??= []).push(e);
     save(db);
@@ -90,7 +90,7 @@ function mount(app, { dataDir } = {}) {
     const e = (p.entries || []).find((x) => x.id === req.params.eid);
     if (!e) return res.status(404).json({ error: "not_found" });
     const b = req.body || {};
-    if (typeof b.vat === "boolean") { e.vat = b.vat; e.vatAmount = b.vat ? Math.round((e.amount || 0) * 0.1) : 0; }
+    if (typeof b.vat === "boolean") { e.vat = b.vat; e.vatAmount = b.vat ? Math.round((e.amount || 0) / 11) : 0; }
     if (b.label !== undefined) e.label = clean(b.label, 80) || e.label;
     if (b.note !== undefined) e.note = clean(b.note, 300);
     save(db);

@@ -41,12 +41,25 @@ function mount(app, dataDir, schedules) {
   const file = path.join(dataDir, "rank.json");
   let running = false;
 
+  // rank.json 은 매일 스냅샷이 쌓여 커지고, /api/rank 요청마다 그리고 자동 조회 중
+  // 키워드마다 통째로 읽힌다. 파일이 바뀌지 않았으면 직전에 파싱한 결과를 재사용해
+  // 동기 JSON.parse 가 이벤트 루프를 반복해서 멈추지 않게 한다(수정시각·크기로 판별).
+  let cache = null, cacheKey = "";
   function load() {
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
     if (!fs.existsSync(file)) return { items: [], history: {}, meta: {} };
-    return JSON.parse(fs.readFileSync(file, "utf-8"));
+    const st = fs.statSync(file);
+    const key = st.mtimeMs + ":" + st.size;
+    if (cache && cacheKey === key) return cache; // 파일 그대로면 재파싱 생략
+    cache = JSON.parse(fs.readFileSync(file, "utf-8"));
+    cacheKey = key;
+    return cache;
   }
-  const save = (d) => fs.writeFileSync(file, JSON.stringify(d, null, 2));
+  const save = (d) => {
+    fs.writeFileSync(file, JSON.stringify(d)); // 들여쓰기 없이 저장(쓰기 비용·메모리 절감)
+    cache = d;
+    try { const st = fs.statSync(file); cacheKey = st.mtimeMs + ":" + st.size; } catch { cacheKey = ""; }
+  };
 
   // 키워드 목록(+등록 항목)을 조회해 오늘자로 기록한다. 같은 키워드는 한 번만 조회한다.
   //  - 키워드마다 통합/카페 상위 SNAP_MAX개 스냅샷 저장 (키워드만 검색해도 기록됨)

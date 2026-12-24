@@ -51,19 +51,29 @@ function seedData() {
   };
 }
 
+// db.json 은 거의 모든 API 요청마다 통째로 읽힌다. 파일이 커지면 매 요청의 동기
+// JSON.parse 가 이벤트 루프를 멈춰 서버 전체가 느려지므로, 파일이 바뀌지 않았으면
+// 직전에 읽은 결과를 그대로 쓴다(파일 수정시각·크기로 판별). 쓰기는 캐시를 갱신한다.
+let _dbCache = null, _dbCacheKey = "";
 function loadDb() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(DATA_FILE)) {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(seedData(), null, 2));
+    fs.writeFileSync(DATA_FILE, JSON.stringify(seedData()));
   }
+  const st = fs.statSync(DATA_FILE);
+  const key = st.mtimeMs + ":" + st.size;
+  if (_dbCache && _dbCacheKey === key) return _dbCache; // 파일이 그대로면 다시 파싱하지 않는다
   const db = JSON.parse(fs.readFileSync(DATA_FILE, "utf-8"));
   if (!db.matches) db.matches = [];
   if (!db.suggestions) db.suggestions = [];
+  _dbCache = db; _dbCacheKey = key;
   return db;
 }
 
 function saveDb(db) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
+  fs.writeFileSync(DATA_FILE, JSON.stringify(db)); // 들여쓰기 없이 저장(쓰기 비용·메모리 절감)
+  _dbCache = db;
+  try { const st = fs.statSync(DATA_FILE); _dbCacheKey = st.mtimeMs + ":" + st.size; } catch { _dbCacheKey = ""; }
 }
 
 function clampScore(v) {

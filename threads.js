@@ -63,12 +63,17 @@ function isJunkText(s) {
 //  - 작업마다 context 만 새로 열고 닫는다(쿠키·저장소 격리는 유지, 브라우저는 재사용).
 //  - 일정 시간(기본 30분)이 지나면 브라우저를 통째로 재생성해 장기 누수를 막는다.
 //  - 한 작업이 너무 오래 걸리면(멈춤) 타임아웃으로 브라우저를 강제 종료하고 다음에 새로 띄운다.
+//  - 마지막 작업 뒤 일정 시간(기본 2분) 아무 요청이 없으면 브라우저를 닫아, 하루 한 번뿐인
+//    자동 수집 사이사이에 Chromium 이 메모리를 붙들고 있지 않게 한다(다음 요청 때 다시 띄운다).
 let browserQueue = Promise.resolve();
 let sharedBrowser = null;
 let sharedBrowserAt = 0;
+let idleTimer = null;
 const BROWSER_MAX_AGE_MS = Number(process.env.THREADS_BROWSER_MAX_AGE_MS || 30 * 60 * 1000);
 const BROWSER_JOB_TIMEOUT_MS = Number(process.env.THREADS_BROWSER_TIMEOUT_MS || 60 * 1000);
+const BROWSER_IDLE_MS = Number(process.env.THREADS_BROWSER_IDLE_MS || 2 * 60 * 1000);
 async function closeSharedBrowser() {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const b = sharedBrowser;
   sharedBrowser = null;
   if (b) { try { await b.close(); } catch { /* 이미 죽었을 수 있음 */ } }
@@ -87,6 +92,7 @@ async function getBrowser() {
 function browserText(url) {
   const job = browserQueue.then(async () => {
     if (process.env.THREADS_BROWSER === "off") throw new Error("가상 브라우저가 꺼져 있습니다");
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } // 새 작업이 들어오면 유휴 종료 예약 취소
     const browser = await getBrowser();
     let ctx = null;
     const timer = setTimeout(() => { closeSharedBrowser().catch(() => {}); }, BROWSER_JOB_TIMEOUT_MS); // 멈춘 작업은 브라우저째 강제 종료
@@ -128,7 +134,13 @@ function browserText(url) {
       const counts = {};
       for (const [k, [n, u]] of Object.entries(acts.out)) counts[k] = n == null ? 0 : toCount(n, u);
       return { text: await page.evaluate(() => document.body.innerText), title: await page.title(), counts, seen: acts.seen, bar: acts.bar };
-    } finally { clearTimeout(timer); if (ctx) { try { await ctx.close(); } catch { /* 브라우저가 이미 닫혔을 수 있음 */ } } } // context 만 닫고 브라우저는 재사용
+    } finally {
+      clearTimeout(timer);
+      if (ctx) { try { await ctx.close(); } catch { /* 브라우저가 이미 닫혔을 수 있음 */ } } // context 만 닫고 브라우저는 재사용
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { closeSharedBrowser().catch(() => {}); }, BROWSER_IDLE_MS); // 유휴 시 브라우저 해제
+      if (idleTimer.unref) idleTimer.unref();
+    }
   });
   browserQueue = job.catch(() => {});
   return job;
